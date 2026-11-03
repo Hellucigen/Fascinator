@@ -1473,6 +1473,62 @@ class ContinuousCognition:
                 return False                         # 找到内容节点 → 非纯枢纽
         return True
 
+    # P5.14 S2：四个种子立场的节点 id（personality_seed.py 播种）
+    _STANCE_IDS = ("立场: 一次说一件事", "立场: 情绪放在事情上说",
+                   "立场: 陪伴不等于一直说话", "立场: 对世界先看再说")
+
+    def _stance_readout(self, scene: str = "") -> dict:
+        """人格立场读数（P5.14 S2，只读）。
+
+        四个种子立场经 Self→信念边被常态扩散点亮；此处读它们的当前激活，
+        换算成两路消费输入：材料组织（一次一件事/先看再说）与沉默先验
+        （陪伴不等于一直说话）。情境条件化按定稿采用读时场景缩放
+        （scene_for_ci 的场景即情境；情境节点稀疏时的既定回退）。
+        只读：不 touch、不写激活、不产生任何风格指令。"""
+        out = {"stances": {}, "one_thing": 0.0, "observe_first": False,
+               "silence_prior": 0.0, "scene": scene}
+        solo = scene != "闲聊延续"      # 独处（空闲随想/偶遇小事/未知）
+        with self.kg._lock:
+            for sid in self._STANCE_IDS:
+                n = self.kg.nodes.get(sid)
+                if n is not None:
+                    out["stances"][sid] = round(
+                        float(n.activation or 0.0), 3)
+
+        def _act(sid):
+            return float(out["stances"].get(sid, 0.0) or 0.0)
+
+        _one = _act("立场: 一次说一件事") * (1.0 if solo else 0.4)
+        _obs = _act("立场: 对世界先看再说") * (0.8 if solo else 1.0)
+        _sil = _act("立场: 陪伴不等于一直说话") * (1.0 if solo else 0.3)
+        out["one_thing"] = round(min(1.0, _one), 3)
+        out["observe_first"] = _obs >= 0.3
+        out["silence_prior"] = round(min(0.1, 0.12 * _sil), 3)
+        return out
+
+    def _stance_silence_prior(self) -> float:
+        """沉默先验（"陪伴不等于一直说话"）：0~0.1 封顶的独立弱项。
+
+        场景代理：近期（5min 内）有用户发言=用户在线（闲聊延续），
+        否则视为独处。commitment/inquiry 在调用侧豁免。"""
+        try:
+            _online = False
+            if self.chat_log is not None:
+                import time as _t2
+                for e in self.chat_log.recent(n=1):
+                    _iso = str((e or {}).get("time") or "")
+                    import datetime as _dt3
+                    try:
+                        _ets = _dt3.datetime.fromisoformat(_iso).timestamp()
+                        _online = (_t2.time() - _ets) <= 300.0
+                    except ValueError:
+                        _online = False
+                    break
+            return self._stance_readout(
+                "闲聊延续" if _online else "空闲随想")["silence_prior"]
+        except Exception:                        # noqa: BLE001
+            return 0.0
+
     def _motivation_present(self, axis: str):
         """动机轴：读现有场信号（drive.curiosity / drive.social），不新增机制。
         读数不可得（无 drive_evaluator/异常）→ (True, "unavailable")：
@@ -2078,6 +2134,20 @@ class ContinuousCognition:
                     -(now - (self._last_outcome_ts or 0)) / 1800.0)
                 supp += 0.3 * _nw2
                 why.append("negative_feedback")
+            # ── P5.14 S2：立场沉默先验（"陪伴不等于一直说话"）──
+            # 独立弱项（≤0.1 封顶），与冷却/呵止/负反馈分列不重复计算；
+            # commitment（owed 交付）与 inquiry（有目的的提问）豁免；
+            # stance_silence_enabled 独立开关，关闭即完全恢复原抑制结构。
+            if (getattr(self, "config", None) or {}).get(
+                    "stance_silence_enabled", True) \
+                    and not inquiry \
+                    and str(ea.get("kind") or "") != "commitment" \
+                    and callable(getattr(self, "_stance_silence_prior",
+                                         None)):
+                _ssil = float(self._stance_silence_prior() or 0.0)
+                if _ssil > 0.0:
+                    supp += _ssil
+                    why.append("stance_silence")
             val = salience - supp
             if hour_count >= cap:
                 verdict, reason = "suppress", "rate_limit_hour"
@@ -2557,19 +2627,39 @@ class ContinuousCognition:
         "share_related_knowledge": "我碰上了点东西，想分享给他",
     }
 
-    def build_proactive_user(self, ci, ctx: str, raw_dialog=None) -> str:
+    def build_proactive_user(self, ci, ctx: str, raw_dialog=None,
+                             scene=None) -> str:
         """主动表达的用户侧 prompt（纯函数：不碰 LLM，可直接断言）。
         2026-10-16 重设计：不再"把指定内容说出来"，也不再把激活度/言外
         行为/对话行为等机制数值与标签塞给语言层——给事实、给状态、给
         一句意图说明，说什么/怎么说/说不说由她综合决定。
         2026-10-20：加入**说话场景**块（scene_for_ci 派生自 basis+对话
         原文）——场景参与定调而非只当标签：它不删任何素材，只说明
-        "这次话落在偶遇的小事上还是延续聊天上"，深浅权随之不同。"""
+        "这次话落在偶遇的小事上还是延续聊天上"，深浅权随之不同。
+        P5.14 S2：scene 可由调用方传入（_express 已判定的同一判定）；
+        立场读数快照随 CI 留痕（表达↔立场关联审计用）。"""
         ea = ci.extra_attrs or {}
         goal = self._GOAL_NAT.get(str(ea.get("reply_goal") or ""),
                                   "心里有点东西，想自然地聊两句")
-        _scene, _tone = scene_for_ci(ci, raw_dialog, self.kg)
+        if scene is None:
+            _scene, _tone = scene_for_ci(ci, raw_dialog, self.kg)
+        else:
+            _scene, _tone = scene
         ea["scene"] = _scene      # 场景随 CI 留痕（气泡/审计可查这次话在哪定的调）
+        # P5.14 S2：立场读数快照（本次材料组织与沉默先验的输入留痕）。
+        # 防御：宿主缺 _stance_readout（测试桩/轻量宿主）时静默跳过，
+        # 不破坏 build_proactive_user 的既有调用契约。
+        try:
+            _sr_fn = getattr(self, "_stance_readout", None)
+            if callable(_sr_fn):
+                _sr = _sr_fn(_scene)
+                ea["stance_snapshot"] = {
+                    "one_thing": _sr.get("one_thing"),
+                    "silence_prior": _sr.get("silence_prior"),
+                    "stances": _sr.get("stances"),
+                }
+        except Exception:                        # noqa: BLE001
+            pass
         return redact_internal_state_names(
             f"{ctx}\n\n"
             f"【这次说话的场景】{_scene}——{_tone}\n\n"
@@ -2822,13 +2912,31 @@ class ContinuousCognition:
         # 只给节点名时，语言层会把共现拼成独白、把她的游戏进度说成用户
         # 的经历（00:21/19:57 实锤）：图谱是组织形式，不是事实的替代品。
         _raw = self._raw_dialog()
+        # P5.14 S2：场景即情境——场景在此一次判定，立场读数随场景缩放，
+        # 与材料（render）和缘由（build_proactive_user）共用同一判定。
+        # 防御：宿主缺 _stance_readout（测试桩）时零读数回退。
+        _scene, _tone = scene_for_ci(ci, _raw, self.kg)
+        _sr_fn = getattr(self, "_stance_readout", None)
+        if callable(_sr_fn):
+            _stance = _sr_fn(_scene)
+        else:
+            _stance = {"one_thing": 0.0, "observe_first": False,
+                       "silence_prior": 0.0, "stances": {}}
+        # 独立开关 stance_material_enabled：关闭时材料组织字段归零
+        # （沉默先验由 stance_silence_enabled 单独控制，互不影响）。
+        if not (getattr(self, "config", None) or {}).get(
+                "stance_material_enabled", True):
+            _stance = {"one_thing": 0.0, "observe_first": False,
+                       "silence_prior": _stance.get("silence_prior", 0.0),
+                       "stances": _stance.get("stances", {})}
         ctx = render_cognitive_state(self.kg, ci=ci,
                                      istate=getattr(self, "internal_state",
                                                     None),
                                      said_recent=self._said_recent(),
                                      raw_dialog=_raw,
                                      life_events=self._life_events(),
-                                     # 修法A(源头对齐)：grounded_voice 关内心渲染
+                                     stance=_stance,
+                                     # 修法A(源头对齐)：grounded_voice 关心渲染
                                      include_body=not bool((self.config or {}).get(
                                          "grounded_voice", False)))
         if _sp is not None:
@@ -3924,7 +4032,8 @@ def _state_node_note(n) -> str:
 
 def render_cognitive_state(kg, ci=None, istate=None, said_recent=None,
                            budget=2400, now=None, raw_dialog=None,
-                           life_events=None, include_body=True) -> str:
+                           life_events=None, include_body=True,
+                           stance=None) -> str:
     """当前认知状态切片：先给**真实记录**（近期对话原文 raw_dialog、
     实际发生的行动 life_events——谁做的、什么时候），再给图谱摘要
     （节点+性质标注+真实边）、内部状态、最近说过的话、时间。
@@ -3957,6 +4066,53 @@ def render_cognitive_state(kg, ci=None, istate=None, said_recent=None,
         if nid not in ids:
             ids.append(nid)
     ids = ids[:12]
+    # ── P5.14 S2：表达中心组织（"一次说一件事"/"对世界先看再说"）──
+    # 只**重排呈现顺序**，不增删节点：表达中心（含内容的最高热非枢纽
+    # 节点）与其内容行前置；外部观察类（browse/read/activities 等来源）
+    # 按"先看再说"随其后；自我空间前缀节点（能力_/反思_ 等）靠后——
+    # 立场冷时顺序与旧版逐字一致。LLM 在此切片内仍自由组织。
+    if isinstance(stance, dict) and (stance.get("one_thing") or 0) >= 0.3:
+        try:
+            from graph_expansion import SELF_SPACED_PREFIXES as _ssp
+        except Exception:                        # noqa: BLE001
+            _ssp = ()
+        _hubs = {"用户", "Self", "Fascinator", "Haru"}
+        _stance_ids = set(("立场: 一次说一件事", "立场: 情绪放在事情上说",
+                           "立场: 陪伴不等于一直说话",
+                           "立场: 对世界先看再说"))
+        with kg._lock:
+            def _content_of(nid):
+                n = kg.nodes.get(nid)
+                if n is None:
+                    return ""
+                ea = n.extra_attrs or {}
+                return str(ea.get("text") or ea.get("content") or "")
+
+            def _is_enc(nid):
+                n = kg.nodes.get(nid)
+                if n is None:
+                    return False
+                src = str((n.extra_attrs or {}).get("source")
+                          or "").split(":")[0]
+                return src.split("_")[0] in ("browse", "activities", "steam",
+                                             "narrative", "curiosity", "read",
+                                             "mc")
+
+            _cand = [nid for nid in ids
+                     if nid not in _hubs and nid not in _stance_ids
+                     and _content_of(nid)
+                     and not str(nid).startswith(_ssp)]
+            if _cand:
+                _center = _cand[0]
+                _rest = [nid for nid in ids if nid != _center]
+                _enc = [nid for nid in _rest
+                        if _is_enc(nid) and not str(nid).startswith(_ssp)]
+                _self_ref = [nid for nid in _rest
+                             if str(nid).startswith(_ssp)]
+                _mid = [nid for nid in _rest
+                        if nid not in _enc and nid not in _self_ref]
+                ids = ([_center] + _enc + _mid + _self_ref)
+                ids = ids[:12]
     idset = set(ids)
     seg = []
     edges = []
