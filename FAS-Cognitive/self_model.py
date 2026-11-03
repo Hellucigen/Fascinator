@@ -46,6 +46,7 @@ VALID_SOURCES = {
     "multiple_experiences",
     "single_observation",
     "llm_inference",
+    "designer_seed",   # P5.14 S1：设计者先验（初始人格立场，非经历结论）
 }
 
 # provenance 必须字段
@@ -277,6 +278,56 @@ class SelfGraphManager:
             "first_interaction": node.extra_attrs.get("first_interaction", ""),
             "last_interaction": node.extra_attrs.get("last_interaction", ""),
         }
+
+    def ensure_seed_personality(self) -> dict:
+        """P5.14 S1：初始人格立场幂等播种（designer_seed）。
+
+        只补缺失节点/边；已存在的种子节点**完全不触碰**（不覆盖演化值、
+        不 touch、不重复建边）。本方法只写图谱——不接任何行为/学习入口
+        （S3 冻结），立场参与认知靠自身作为普通节点进入既有扩散。"""
+        try:
+            from personality_seed import (STANCE_SEEDS, STANCE_PRIOR,
+                                          stance_confidence,
+                                          stance_edge_weight)
+        except Exception as _ime:
+            logger.warning(f"[SelfModel] 种子定义导入失败: {_ime}")
+            return {"created": [], "skipped": [], "error": str(_ime)}
+        out = {"created": [], "skipped": []}
+        self._ensure_self()
+        conf0 = stance_confidence(0.0, 0.0, STANCE_PRIOR)
+        for seed in STANCE_SEEDS:
+            sid = seed["id"]
+            if self.kg.get_node(sid) is not None:
+                out["skipped"].append(sid)
+                continue
+            node = Node(
+                id=sid, weight=0.5, label="declarative-semantic",
+                graph_space="self",
+                confidence=conf0,
+                extra_attrs={
+                    "type": "belief",
+                    "content": seed["content"],
+                    "source": "designer_seed",
+                    "prior": dict(STANCE_PRIOR),
+                    "evidence_pos": 0,
+                    "evidence_neg": 0,
+                    "topic_votes": {},
+                    "evidence_refs": [],
+                    "evidence_count": 0,
+                    "confidence": conf0,
+                    "first_observed": now_str(),
+                    "last_reinforced": now_str(),
+                })
+            self.kg.add_node(node)
+            self.kg.add_edge(Edge(
+                src=SELF_ID, dst=sid, relation=REL_BELIEF,
+                weight=stance_edge_weight(conf0),
+                relation_category="cognitive_relation"))
+            out["created"].append(sid)
+            logger.info(
+                f"[SelfModel] 种子立场播种: {sid} conf={conf0} "
+                f"(designer_seed, prior={STANCE_PRIOR})")
+        return out
 
     def update_user_relationship(self, updates: dict) -> bool:
         """更新用户关系节点。
@@ -578,6 +629,11 @@ class SelfMemoryUpdater:
         self.kg = kg
         self.config = config
         self.manager = SelfGraphManager(kg)
+
+    def ensure_seed_personality(self) -> dict:
+        """P5.14 S1：初始人格立场幂等播种（委托 SelfGraphManager，
+        见其同名方法文档；只写图谱，不接行为/学习入口——S3 冻结）。"""
+        return self.manager.ensure_seed_personality()
 
     def process_turn(
         self,

@@ -1285,6 +1285,17 @@ except Exception as _cle:
 self_updater = SelfMemoryUpdater(kg, config)
 logger.info("[SelfModel] SelfMemoryUpdater 已初始化")
 
+# ── P5.14 S1：初始人格立场幂等播种（只写图谱，不接行为/学习入口）──
+try:
+    _seed_out = self_updater.ensure_seed_personality()
+    if _seed_out.get("created"):
+        logger.info(
+            f"[SelfModel] 初始人格立场播种: "
+            f"created={_seed_out['created']} "
+            f"skipped={len(_seed_out.get('skipped') or [])}")
+except Exception as _spe:
+    logger.warning(f"[SelfModel] 种子播种失败（不影响启动）: {_spe}")
+
 # ── 当前焦点事件指针（论文 §3.3 自认知子图）─────────────────────
 # 自认知子图存储"当前认知焦点事件框架"。这里落地为：
 #   当前焦点事件 -[指向]→ 进行中的头部事件（cognitive_relation）

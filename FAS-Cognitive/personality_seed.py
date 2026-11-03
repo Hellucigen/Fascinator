@@ -1,0 +1,59 @@
+# personality_seed.py — P5.14 S1：初始人格立场种子（designer_seed）
+# ============================================================================
+# 四个初始立场：设计者以《匣入り娘》（フロクロ）表达气质为先验给出的初始
+# 自我模型。语义与完整设计见 docs/ P5.14 设计稿；本文件只定义数据与两个
+# 纯函数，演化逻辑在 self_model.py（S3 前不接通学习入口）。
+#
+# 纪律：
+#   - designer_seed 是先验，不是 Haru 自己经历得出的结论（provenance 永远
+#     保留该身份）；它可被真实经历强化、修正、弱化甚至推翻（S3 起生效）。
+#   - 播种幂等：节点已存在即跳过——不覆盖演化值、不 touch、不重复建边。
+#   - confidence（确信程度，计算值）与 activation（扩散激活强度）严格分离。
+# ============================================================================
+
+# 立场种子（id 即节点 id；content 是立场的第一人称表述）
+STANCE_SEEDS = [
+    {"id": "立场: 一次说一件事",
+     "content": "想法可以分几次说；这次只说眼前最值得说的那件，剩下的不急。"},
+    {"id": "立场: 情绪放在事情上说",
+     "content": "心情不用宣布——放在刚看到的东西、刚发生的事里说，"
+                "本身就更接近真实。"},
+    {"id": "立场: 陪伴不等于一直说话",
+     "content": "安静地各做各的也是相处；不说话不代表关系出了问题。"},
+    {"id": "立场: 对世界先看再说",
+     "content": "先注意发生了什么，再说自己的感受；世界比我的情绪先一步。"},
+]
+
+# 先验：等价样本量 ESS=16、先验均值 0.7（反推依据与计算表见设计稿 §1.2-1.3）
+STANCE_PRIOR = {"ess": 16.0, "conf": 0.7}
+
+# 暂缓种子（本轮不播种；未来由真实经历经 importance gate 归纳成立）：
+#   "问之前给退路"（仅适用于涉及个人回应的压力性提问——泛化即过度推广）
+#   "亲近是记得来的"（歌词个例表达，不足以立普遍关系信念）
+
+
+def stance_confidence(pos: float = 0.0, neg: float = 0.0,
+                      prior: dict = None) -> float:
+    """ESS 先验公式（纯函数）：conf = (prior.conf×ESS + pos) / (ESS+pos+neg)。
+
+    pos/neg 为去重折扣后的命题级证据计数（S3 起才有写入方）。
+    返回值钳制在 [0.05, 0.95]。"""
+    p = dict(STANCE_PRIOR if prior is None else prior)
+    ess = max(1.0, float(p.get("ess", 16.0)))
+    pc = max(0.0, min(1.0, float(p.get("conf", 0.7))))
+    pos = max(0.0, float(pos or 0.0))
+    neg = max(0.0, float(neg or 0.0))
+    conf = (pc * ess + pos) / (ess + pos + neg)
+    return round(max(0.05, min(0.95, conf)), 4)
+
+
+def stance_edge_weight(confidence: float) -> float:
+    """confidence → Self→立场 边权映射（单调、有界 [0.3, 0.8]）。
+
+    扩散公式 push = 激活×边权×增益（diffusion_engine._cascade_step，
+    w=e.weight 非 node.weight——P5.14 已核实修正）；conf<0.3（立场失效线）
+    取地板 0.3：不贡献推力，也不产生负权破坏扩散稳定。"""
+    c = max(0.0, min(1.0, float(confidence or 0.0)))
+    if c < 0.3:
+        return 0.3
+    return round(min(0.8, 0.3 + 0.5 * c), 3)
