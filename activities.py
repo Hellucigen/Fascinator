@@ -638,6 +638,40 @@ def browse_beat(ctx, state):
         novel = _title_novelty(kg, title)
         if novel > best_score:
             best, best_score = r, novel
+    # 同标题近窗去重（2026-10-29 特斯拉实修）：联网 browse 此前只排"种子"
+    # （_browse_seed 的 recent_seeds），但同一标题可由不同种子抵达 → 重复
+    # 入图 + 白 fetch。补上论坛 browse 已有的那道"同 activity_browse 标题
+    # 近期记过就不再重复"，命中即扫兴降权、不再造节点、不再读页。
+    _t_key = str(best.get("title", ""))[:40]
+    if _t_key:
+        with kg_dedup_lock(ctx):
+            _dup = any(
+                str((n.extra_attrs or {}).get("text") or "").find(_t_key) >= 0
+                for n in ctx["kg"].nodes.values()
+                if str((n.extra_attrs or {}).get("kind") or "")
+                   .startswith("activity_browse"))
+        if _dup:
+            with _STATE_LOCK:
+                _stt = _load_state()
+                br = _stt.setdefault("browse", {})
+                br["last_ts"] = time.time()
+                # 标题级真实留痕（P5.13 2026-11-02）：去重命中=她这一趟**确实
+                # 又看到了这个标题**（只是没重读页面）。此前这一格只降权不留
+                # 名，事实账本里"今天看过什么"整段是空的 → 她既说不出自己真
+                # 看过的东西，也方便把没看过的说成看过。单开 recent_titles 键
+                # 只作经历留痕，不参与 novelty/种子逻辑（不改浏览行为本身）。
+                _rt = [x for x in (br.get("recent_titles") or [])
+                       if isinstance(x, (list, tuple)) and len(x) >= 2]
+                _rt.append([_t_key, time.time()])
+                br["recent_titles"] = _rt[-12:]
+                br["novelty_discount"] = max(0.25, float(
+                    br.get("novelty_discount") or 1.0) * 0.5)  # 逛到旧货=扫兴
+                br["novelty_discount_ts"] = time.time()
+                _save_state(_stt)
+            logger.info("[Act] browse 去重：标题近窗已记过，跳过重复入图: %s",
+                        _t_key[:30])
+            return {"done": True, "activity": "browse", "what": _t_key,
+                    "deduped": True, "next": "continue"}
     page = read_page(str(best.get("url", ""))) if best.get("url") else {}
     with _STATE_LOCK:
         state.setdefault("browse", {})["last_ts"] = time.time()

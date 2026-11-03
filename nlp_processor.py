@@ -126,6 +126,36 @@ def _rel_time(iso, now=None):
     return t.strftime("%m-%d %H:%M")
 
 
+# 归属核验闸（2026-10-29"她编'你说过X'原话"根修）：实现已抽到共享模块
+# speech_provenance（回答路径与 CC 主动表达路径共用同一条闸、同一出处池规则，
+# 不两处各写一份正则）。这里只保留导入别名：_invoke_with_context 仍按
+# "本轮真正喂给模型的文本"为池调用它；只处理 ≥6 字的明确用户归属引语。
+from speech_provenance import (strip_unsupported_user_quotes as
+                               _strip_unsupported_user_quotes,
+                               build_user_evidence_pool)
+
+def _recent_as_turns(entries: list, limit: int = 8) -> list:
+    """近期对话 → 原生多轮 messages（修法：源头用模型的会话能力承接
+    指代/省略/语气，2026-10-29）。与 render_recent_dialogue 同一映射规则：
+    主动行=她说的(assistant)；常规轮拆成 user+assistant；"(FAS…"占位为 assistant。
+    仅在 native_dialogue_context 开启时使用；调用方须同时【不再把这段对话展平进
+    user_prompt】，避免同一段历史既作原生消息又作文本重复注入。"""
+    out = []
+    for x in (entries or [])[-limit:]:
+        ui = str(x.get("user_input") or "")
+        sr = str(x.get("system_response") or "")
+        if x.get("proactive") or ui.startswith("(主动"):
+            if (sr or ui):
+                out.append({"role": "assistant", "content": (sr or ui)[:300]})
+        elif ui and not ui.startswith("(FAS"):
+            out.append({"role": "user", "content": ui[:500]})
+            if sr:
+                out.append({"role": "assistant", "content": sr[:500]})
+        elif (ui or sr):
+            out.append({"role": "assistant", "content": (ui or sr)[:300]})
+    return out
+
+
 def render_recent_dialogue(entries: list, limit: int = 6,
                            max_chars: int = 80) -> str:
     """近期对话渲染（纯函数，2026-10-19 事项A）：L1/L2 共用同一形态。
@@ -186,13 +216,13 @@ class NLPProcessor:
         elif self._provider_name in ("mimo", "xiaomi"):
             self.model = "mimo-v2.6-flash"
         elif self._provider_name in ("qwen", "qianwen", "tongyi"):
-            self.model = "qwen3.8-flash"
+            self.model = "qwen-flash"
         else:
             self.model = "qwen2.5:7b-instruct-q5_k_m"
         # 对话回答模型（2026-09-22 全档统一 mimo-v2.6-flash，不再有 pro/便宜档之分）
         self._chat_model = (
             "mimo-v2.6-flash" if self._provider_name in ("mimo", "xiaomi")
-            else "qwen3.8-flash" if self._provider_name in ("qwen", "qianwen", "tongyi")
+            else "qwen-flash" if self._provider_name in ("qwen", "qianwen", "tongyi")
             else self.model)
         self._apply_fast_parse()
 
@@ -223,7 +253,7 @@ class NLPProcessor:
         if self._provider_name == "deepseek":
             return "deepseek-v4-flash"
         if self._provider_name in ("qwen", "qianwen", "tongyi"):
-            return "qwen3.8-flash"
+            return "qwen-flash"
         return self.model
 
     def _init_fast_backend(self):
@@ -269,8 +299,8 @@ class NLPProcessor:
                 temperature=0.35, max_tokens=8192, json_mode=True)
         elif self._provider_name in ("qwen", "qianwen", "tongyi"):
             from llm_provider import QwenBackend
-            # qwen3.8-flash 亦为思考模型：推理 token 与可见输出共享预算，
-            # 沿用主链大预算（16384）。
+            # 2026-10-29：千问档从 qwen3.8-flash（思考线，会把思维链漏进正文）
+            # 切到 qwen-flash（纯指令、非思考）。大预算沿用无害，仅不再产 reasoning。
             self._backend = QwenBackend(
                 model=self.model, api_key=self._api_key,
                 temperature=0.1, max_tokens=16384, json_mode=True)
@@ -377,12 +407,12 @@ class NLPProcessor:
         elif provider in ("mimo", "xiaomi"):
             self.model = "mimo-v2.6-flash"
         elif provider in ("qwen", "qianwen", "tongyi"):
-            self.model = "qwen3.8-flash"
+            self.model = "qwen-flash"
         elif provider == "ollama":
             self.model = "qwen2.5:7b-instruct-q5_k_m"
         self._chat_model = (
             "mimo-v2.6-flash" if provider in ("mimo", "xiaomi")
-            else "qwen3.8-flash" if provider in ("qwen", "qianwen", "tongyi")
+            else "qwen-flash" if provider in ("qwen", "qianwen", "tongyi")
             else self.model)
         self._apply_fast_parse()
         self._init_backend()
@@ -639,7 +669,8 @@ class NLPProcessor:
     # ── Level 1 短回应生成 ────────────────────────────────
 
     def answer_short(self, text: str, action_result: dict = None,
-                     cognitive_context: dict = None) -> str:
+                     cognitive_context: dict = None,
+                     native_dialogue: bool = False) -> str:
         """Level 1 短回应：动作已开始 → 一两句应答（先行动，后回复）。
 
         cognitive_context 是 Context Compiler 的 L1 编译产物：
@@ -689,7 +720,8 @@ class NLPProcessor:
         if mood:
             blocks.append(f"【当前心情】{mood}")
         recent = cog.get("recent_dialogue") or []
-        if recent:
+        if recent and not native_dialogue:
+            # 走原生多轮时这段交给消息数组承载，不再展平进文本（避免重复注入）
             # 2026-10-16 捕获实锤：主动话语的 user_input 是"(主动)"占位，
             # 旧渲染把它标成"用户："——她看到自己说过的话被标成你说的。
             # L1 窗口保持更短（3 条×60 字），行形态与 L2 共用纯函数。
@@ -702,17 +734,11 @@ class NLPProcessor:
             blocks.append("【我此刻心里正在想的事（内容实况；据它如实回答，"
                           "没有就说没有，不许编造；这些是你内心的活动，"
                           "不要原样念给用户）】\n" + _cstate[:1400])
-        prompt_tpl = ChatPromptTemplate.from_messages([
-            ("system", ANSWER_SHORT),
-            ("human", "{{input}}"),
-        ], template_format="mustache")
         user_prompt = _redact_names("\n\n".join(
             blocks + [f"【用户的话】\n{text}", "请回应："]))
         try:
-            _capture_prompt("answer_l1", ANSWER_SHORT, user_prompt)
-            chain = prompt_tpl | self._chat()
-            resp = chain.invoke({"input": user_prompt})
-            ans = resp.content if hasattr(resp, "content") else str(resp)
+            ans = self._invoke_with_context(
+                ANSWER_SHORT, user_prompt, recent, native_dialogue, "answer_l1")
             out = (ans or "").strip()
             if out in ("空字符串", '""', "''", "无"):
                 out = ""
@@ -1129,9 +1155,43 @@ class NLPProcessor:
         return {"story": story, "characters": characters, "events": events,
                 "chunks": len(chunks)}
 
+    def _invoke_with_context(self, system_prompt: str, user_prompt: str,
+                             recent: list, native: bool, capture_branch: str):
+        """回答调用统一出口：native=True 走原生多轮（system + 近期真实轮次 +
+        末条 human=认知块+本轮输入），False 走经典单条 system+human（逐字旧路径）。"""
+        _capture_prompt(capture_branch, system_prompt, user_prompt)
+        # 出处池 = 模型这一轮真正看到的全部文本（system+认知块+本轮+近期轮次）。
+        # 用于"引用原话须有出处"出口闸：她写的“你说X”，X 若不在此池内=凭空杜撰。
+        pool = system_prompt + "\n" + user_prompt
+        # 出处池只算“用户真的说过”的原生 user 轮；绝不把 Haru 自己历史回复
+        # 当证据（否则她上轮编的“你说过X”会被下轮当成X的出处→自我验证死循环）。
+        if native and recent:
+            pool += "\n".join(str(t.get("user_input", "")) for t in recent)
+        if native and recent:
+            msgs = [{"role": "system", "content": system_prompt}]
+            msgs += _recent_as_turns(recent)
+            msgs += [{"role": "user", "content": user_prompt}]
+            resp = self._chat().invoke(msgs)
+        else:
+            tpl = ChatPromptTemplate.from_messages([
+                ("system", system_prompt), ("human", "{input}")])
+            resp = (tpl | self._chat()).invoke({"input": user_prompt})
+        ans = resp.content if hasattr(resp, "content") else str(resp)
+        ans = _strip_unsupported_user_quotes(ans, pool, capture_branch)
+        # 经历/归因逐句核验（P5.13 装配层注入；未注入=不启用）。回答不静默：
+        # 只把无据的那几句摘掉，剩下的原样答——用户问了就必须答。
+        _gf = getattr(self, "grounding_filter", None)
+        if _gf:
+            try:
+                ans = _gf(ans)
+            except Exception as _ge:                    # noqa: BLE001
+                logger.debug("[NLP] 经历核验钩子异常（原样返回）: %r", _ge)
+        return ans
+
     def answer_question(self, original_text: str, topk_nodes: list, topk_edges: list = None,
                         context_type: str = None, cognitive_context: dict = None,
-                        mode: str = None, attention_context: dict = None) -> str:
+                        mode: str = None, attention_context: dict = None,
+                        native_dialogue: bool = False) -> str:
         logger.info("[Answer] 开始生成回答")
         try:
             if cognitive_context is None:
@@ -1139,6 +1199,7 @@ class NLPProcessor:
 
             topk_node_ids = set()
             topk_str = ""
+            _has_quotable = 0
             for i, n in enumerate(topk_nodes[:15]):
                 act_val = getattr(n, 'activation', 0.0)
                 nid = getattr(n, 'id', str(n))
@@ -1152,8 +1213,50 @@ class NLPProcessor:
                 # 凡是带 extra_attrs.value 的节点都渲染成「槽位 = 值」。
                 _val = _extra.get("value")
                 _val_str = f" = {_val}" if _val not in (None, "") else ""
-                topk_str += f"{i+1}. {nid}{_val_str} (激活度:{act_val:.4f}, 标签:{lbl}{_cap_str})\n"
+                # ── 出处标签（provenance）·根因2 修复 2026-10-29 ──
+                # 让语言模型知道每条记忆"能不能当作『用户说过』"：只有逐字的
+                # 用户话语 / 社交证据原话才是依据；curiosity_auto 推断、摘要、
+                # 无 text 的裸概念、Haru 自己生成的，都不能被说成"你说过X"。
+                _src = str(_extra.get("source", "") or "")
+                _txt = (str(_extra.get("text", "") or "")
+                        or str(_extra.get("attr_evidence", "") or ""))
+                if _src == "social_import":
+                    _prov = "用户社交记录·原话可引"
+                elif str(nid).startswith("话语_"):
+                    _prov = "用户原话·可引"
+                elif _src in ("curiosity_auto", "curiosity", "summary",
+                              "auto", "claude_prior") or (not _src and not _txt):
+                    _prov = "系统推断/摘要·不可当用户原话"
+                else:
+                    _prov = "记忆(非逐字·勿当原话引用)"
+                _quote = ""
+                if _prov in ("用户原话·可引", "用户社交记录·原话可引") and _txt.strip():
+                    _quote = f" 原话:{_txt.strip()[:120]}"
+                    _has_quotable += 1
+                # 交际状态标记（2026-10-31 P2）：这条命题对用户处于什么
+                # 接地阶段——帮她不重复解释、不假装用户不知道、不把异议
+                # 当已解决。只标注，不约束被动回答。
+                try:
+                    import comm_state as _cst
+                    _cgtag = _cst.cg_tag(n)
+                except Exception:                    # noqa: BLE001
+                    _cgtag = ""
+                topk_str += (f"{i+1}. {nid}{_val_str} (激活度:{act_val:.4f}, "
+                             f"标签:{lbl}, 出处:{_prov}){_quote}{_cgtag}{_cap_str}\n")
                 topk_node_ids.add(nid)
+            # 证据缺席必须显式说：检索里一条"可引"用户原话都没有时，"我说过X吗"
+            # 的正确答案就是"没印象"——留白会被语言模型拿诱导问句自由补全成
+            # 一段假记忆（2026-10-29 实测：概念删干净后她编出了火球/瞬移/护盾70%）。
+            if topk_nodes[:15] and not _has_quotable:
+                topk_str += ("（注：以上没有一条是可引的用户原话。若 ta 问"
+                             "\u201c我说过X吗/你还记得我说过啥\u201d，如实说没印象、"
+                             "没找到记录；绝不顺着问句编 ta 说过的内容。）\n")
+            elif _has_quotable:
+                # 细节边界（2026-10-29 残留①：真原话+假语气的复合杜撰）：可引的
+                # 只有逐字原话本身；ta 的语气/动机/场景/行为没有逐字记录=不存在。
+                topk_str += ("（边界：只有上面标\u201c原话:\u201d的字面内容可以引用；"
+                             "ta 当时的语气、心情、动机、场景、没说过的措辞都没有记录，"
+                             "不得补写。)\n")
 
             topk_edge_str = ""
             if topk_edges:
@@ -1399,11 +1502,24 @@ class NLPProcessor:
 {rc_lines}
 """
 
+            # ── 时间轴事实（2026-10-30）：真实行动记录，回答"什么时候/
+            #    上次干嘛"唯一的时间锚。没有这段，语言层只能拿节点"生于"
+            #    日期猜时间（"前天/第三幕"编造实锤）──
+            _facts = cognitive_context.get("recent_facts") or []
+            if _facts:
+                cog_str += f"""
+【最近真实行动】（来自时间轴，时间是真实的；说"我/用户做了X、何时做的"
+只能引用这里或【近期对话】里存在的行——没列出的不要编时间、不要补细节）
+{chr(10).join(f"- {ln}" for ln in _facts)}
+"""
+
             # ── 近期对话（语境/指代依据；含 FAS 主动发言+被动答话，
             #    渲染走共用纯函数 render_recent_dialogue）──
             recent = cognitive_context.get("recent_dialogue") or []
             recent = [x for x in recent if x.get("user_input") or x.get("system_response")]
-            if recent:
+            if recent and not native_dialogue:
+                # 展平进文本仅在【未走原生多轮】时做；走原生时这段历史改由
+                # 消息数组承载，避免同一对话既原生又文本重复注入。
                 # 主动话语的"(主动)"占位不得标成"用户："（2026-10-16 捕获实锤）
                 dlg_lines = render_recent_dialogue(recent, 6, 80)
                 cog_str += f"""
@@ -1523,16 +1639,9 @@ class NLPProcessor:
 
 请根据以上认知分析自然回应：""")
 
-                answer_prompt = ChatPromptTemplate.from_messages([
-                    ("system", SOCIAL_ANSWER_SYSTEM_PROMPT),
-                    ("human", "{input}")
-                ])
-                _capture_prompt("answer_social",
-                                SOCIAL_ANSWER_SYSTEM_PROMPT, user_prompt)
-
-                chain = answer_prompt | self._chat()
-                response = chain.invoke({"input": user_prompt})
-                answer_text = response.content if hasattr(response, 'content') else str(response)
+                answer_text = self._invoke_with_context(
+                    SOCIAL_ANSWER_SYSTEM_PROMPT, user_prompt, recent,
+                    native_dialogue, "answer_social")
                 logger.info(f"[Answer] (社交) 生成完成: {answer_text[:120]}...")
                 return answer_text.strip()
 
@@ -1546,15 +1655,9 @@ class NLPProcessor:
 
 请根据以上认知分析及你的记忆回应：""")
 
-            answer_prompt = ChatPromptTemplate.from_messages([
-                ("system", ANSWER_SYSTEM_PROMPT),
-                ("human", "{input}")
-            ])
-            _capture_prompt("answer", ANSWER_SYSTEM_PROMPT, user_prompt)
-
-            chain = answer_prompt | self._chat()
-            response = chain.invoke({"input": user_prompt})
-            answer_text = response.content if hasattr(response, 'content') else str(response)
+            answer_text = self._invoke_with_context(
+                ANSWER_SYSTEM_PROMPT, user_prompt, recent,
+                native_dialogue, "answer")
             logger.info(f"[Answer] 生成完成: {answer_text[:120]}...")
             return answer_text.strip()
 

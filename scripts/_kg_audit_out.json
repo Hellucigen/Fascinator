@@ -1,0 +1,398 @@
+{
+ "file": "E:\\Project\\Repositories\\Fascinator\\data\\runtime_graph.json",
+ "nodes": 11283,
+ "edges": 28146,
+ "edge_quality": {
+  "missing_endpoints": 0,
+  "self_loops": 0,
+  "duplicate_edges": 0
+ },
+ "components": {
+  "count": 67,
+  "largest_size": 9633,
+  "largest_share": 0.8538,
+  "small_comps_le3": 59,
+  "isolated_nodes": 56
+ },
+ "semantic_deadends": {
+  "count": 138,
+  "samples": [
+   "变化:obs:user:utterance:observed",
+   "wooden_pickaxe",
+   "回答完成",
+   "概念:打击",
+   "程序闪退",
+   "吉字节",
+   "PTCG策略:异常状态",
+   "不确定",
+   "性格:social_openness",
+   "什么都不想干",
+   "记忆唤起",
+   "神奇感",
+   "性格:risk_tolerance",
+   "坐牢感",
+   "<USER>"
+  ]
+ },
+ "exact_dup_ids": 0,
+ "near_dup_concepts": {
+  "decoration_dup_groups": [
+   [
+    "W键",
+    "W键(Minecraft)"
+   ],
+   [
+    "A键",
+    "A键(Minecraft)"
+   ],
+   [
+    "S键",
+    "S键(Minecraft)"
+   ],
+   [
+    "D键",
+    "D键(Minecraft)"
+   ],
+   [
+    "GTA 6",
+    "GTA6"
+   ],
+   [
+    "特斯拉Roadster",
+    "特斯拉 Roadster"
+   ],
+   [
+    "概念:打击+",
+    "概念:打击"
+   ],
+   [
+    "红魔 12 Pro+",
+    "红魔12 Pro+"
+   ],
+   [
+    "AI技术",
+    "AI 技术"
+   ],
+   [
+    "8核 CPU",
+    "8 核 CPU"
+   ]
+  ],
+  "decoration_dup_groups_n": 10,
+  "count": 3716,
+  "pairs": [
+   [
+    "W键(Minecraft)",
+    "A键(Minecraft)",
+    0.9
+   ],
+   [
+    "W键(Minecraft)",
+    "S键(Minecraft)",
+    0.9
+   ],
+   [
+    "W键(Minecraft)",
+    "D键(Minecraft)",
+    0.9
+   ],
+   [
+    "W键(Minecraft)",
+    "Minecraft",
+    1.0
+   ],
+   [
+    "A键(Minecraft)",
+    "S键(Minecraft)",
+    0.9
+   ],
+   [
+    "A键(Minecraft)",
+    "D键(Minecraft)",
+    0.9
+   ],
+   [
+    "A键(Minecraft)",
+    "Minecraft",
+    1.0
+   ],
+   [
+    "S键(Minecraft)",
+    "D键(Minecraft)",
+    0.9
+   ],
+   [
+    "S键(Minecraft)",
+    "Minecraft",
+    1.0
+   ],
+   [
+    "D键(Minecraft)",
+    "Minecraft",
+    1.0
+   ],
+   [
+    "Minecraft",
+    "Minecraft会话",
+    1.0
+   ],
+   [
+    "PTCG类型:能量-火",
+    "PTCG类型:能量-火箭队",
+    1.0
+   ],
+   [
+    "PTCG类型:卡-宝可梦",
+    "PTCG类型:卡-宝可梦工具",
+    1.0
+   ],
+   [
+    "PTCG卡:1",
+    "PTCG卡:10",
+    1.0
+   ],
+   [
+    "PTCG卡:1",
+    "PTCG卡:11",
+    1.0
+   ],
+   [
+    "PTCG卡:1",
+    "PTCG卡:12",
+    1.0
+   ],
+   [
+    "PTCG卡:1",
+    "PTCG卡:13",
+    1.0
+   ],
+   [
+    "PTCG卡:1",
+    "PTCG卡:14",
+    1.0
+   ],
+   [
+    "PTCG卡:1",
+    "PTCG卡:15",
+    1.0
+   ],
+   [
+    "PTCG卡:1",
+    "PTCG卡:16",
+    1.0
+   ],
+   [
+    "PTCG卡:1",
+    "PTCG卡:17",
+    1.0
+   ],
+   [
+    "PTCG卡:1",
+    "PTCG卡:18",
+    1.0
+   ],
+   [
+    "PTCG卡:1",
+    "PTCG卡:19",
+    1.0
+   ],
+   [
+    "PTCG卡:1",
+    "PTCG卡:100",
+    1.0
+   ],
+   [
+    "PTCG卡:1",
+    "PTCG卡:101",
+    1.0
+   ],
+   [
+    "PTCG卡:1",
+    "PTCG卡:102",
+    1.0
+   ],
+   [
+    "PTCG卡:1",
+    "PTCG卡:103",
+    1.0
+   ],
+   [
+    "PTCG卡:1",
+    "PTCG卡:104",
+    1.0
+   ],
+   [
+    "PTCG卡:1",
+    "PTCG卡:105",
+    1.0
+   ],
+   [
+    "PTCG卡:1",
+    "PTCG卡:106",
+    1.0
+   ],
+   [
+    "PTCG卡:1",
+    "PTCG卡:107",
+    1.0
+   ],
+   [
+    "PTCG卡:1",
+    "PTCG卡:108",
+    1.0
+   ],
+   [
+    "PTCG卡:1",
+    "PTCG卡:109",
+    1.0
+   ],
+   [
+    "PTCG卡:1",
+    "PTCG卡:110",
+    1.0
+   ],
+   [
+    "PTCG卡:1",
+    "PTCG卡:111",
+    1.0
+   ],
+   [
+    "PTCG卡:1",
+    "PTCG卡:112",
+    1.0
+   ],
+   [
+    "PTCG卡:1",
+    "PTCG卡:113",
+    1.0
+   ],
+   [
+    "PTCG卡:1",
+    "PTCG卡:114",
+    1.0
+   ],
+   [
+    "PTCG卡:1",
+    "PTCG卡:115",
+    1.0
+   ],
+   [
+    "PTCG卡:1",
+    "PTCG卡:116",
+    1.0
+   ]
+  ]
+ },
+ "episodic_to_semantic": {
+  "episodic_nodes": 1961,
+  "linked": 1474,
+  "unlinked": 487,
+  "unlinked_samples": [
+   "Steam_state_changed_1791968758091",
+   "Steam_state_changed_1793248240996",
+   "Steam_state_changed_1792762114129",
+   "Activity_activity_browse_novel_不减136斤不结婚减掉还赢25万_1792753764464",
+   "Steam_state_changed_1792174278589",
+   "Activity_activity_browse_novel_性侵抢劫杀人投毒驻日美军到底有多_1792146721541",
+   "Steam_state_changed_1792588783537",
+   "Steam_state_changed_1792502724053",
+   "Steam_state_changed_1792858980124",
+   "Steam_state_changed_1792143163234",
+   "Activity_activity_browse_novel_在社区逛到个没见过的东西SIGS_1792385739155",
+   "Activity_activity_browse_安装战网一直显示正在启动战网知乎_1793274898086",
+   "Steam_state_changed_1792396215467",
+   "Steam_state_changed_1792322505638",
+   "Steam_state_changed_1792835045335"
+  ]
+ },
+ "hubs": {
+  "top20": [
+   [
+    "PTCG类型:卡-宝可梦",
+    1196
+   ],
+   [
+    "用户",
+    942
+   ],
+   [
+    "下午",
+    774
+   ],
+   [
+    "PTCG标签:一能攻击",
+    715
+   ],
+   [
+    "PTCG标签:基础",
+    675
+   ],
+   [
+    "晚上",
+    608
+   ],
+   [
+    "PTCG标签:打点70+",
+    475
+   ],
+   [
+    "傍晚",
+    379
+   ],
+   [
+    "思考_1791543944",
+    378
+   ],
+   [
+    "行为:详述",
+    369
+   ],
+   [
+    "思考_1792231545",
+    315
+   ],
+   [
+    "DMNetwork",
+    291
+   ],
+   [
+    "凌晨",
+    289
+   ],
+   [
+    "行动",
+    285
+   ],
+   [
+    "行为:分享",
+    259
+   ],
+   [
+    "思考_1792225938",
+    259
+   ],
+   [
+    "中午",
+    257
+   ],
+   [
+    "Haru",
+    250
+   ],
+   [
+    "PTCG类型:能量-火",
+    246
+   ],
+   [
+    "Minecraft会话",
+    226
+   ]
+  ],
+  "top20_degree_share": 0.1632
+ },
+ "evidence_coverage": {
+  "auto_nodes": 8046,
+  "no_source": 2270,
+  "low_confidence": 2054
+ }
+}

@@ -114,3 +114,73 @@
 **修复（实验驱动）**：`diffusion_engine._hebbian`——首见基线持久化 `edge.extra_attrs["hebb_w0"]`（to_dict/from_dict 全量往返）+ 绝对钳 ±2 + `a_u<=0` 早退 + docstring 改实话。存量已膨胀边原地钉死（测试覆盖）。白名单**保留** emotional_relation（1.5× 封顶内=合理联想强化；无界才是病灶——任务原则"区分自然偏好形成与无界膨胀"）。
 
 **未修（记录）**：P3 启动投影（影响限于会话中图编辑，低频）；P4 兴趣双计/P5 激活双注入（调参决策，先测幅度再动）；P7 `/api/actions/execute` 遗留端点（受信手动工具定性）；P8/P9/P11 僵尸通道（行为中性）；因果晋升无降级（设计悬案，待 graph_doctor 数据）。
+
+---
+
+# 第三部分 · 主动表达反刍与念头级去重（2026-10-28 追加，反刍根修）
+
+> 追加原因：修复"同一抽象念头换比喻连发 / 历史残句污染自我叙述 / 主动输出过密"。
+> 逐条注明核验等级；**未通读全文、未据其编造结论**。本轮经系统代理(127.0.0.1:7897)访问，ACM DOI 被 Cloudflare 拦截（见下）。
+
+## 书目（按核验等级如实标注）
+
+1. **Park, O'Brien, Cai, Morris, Liang, Bernstein (2023). Generative Agents: Interactive Simulacra of Human Behavior.** arXiv:2304.03442。**摘要级**（本轮 arxiv 列表页 + export API 读到摘要正文，未读全文/未复现）。架构=memory stream 以 recency×importance×relevance 检索 + reflection 把近期记忆合成为更高层洞察，再驱动行为/对话。
+   - **对本轮修复的具体启发**：① 反刍=退化的 reflection——只把同一"高层结论"反复重新表述，无新证据注入；据此在语义闸里强制"带新原料/新推论才放行"（`_has_new_evidence` 逃逸阀）。② 检索应过滤陈旧/残缺记忆 → 对应"读取层过滤结构残句"（`_spoken_ledger/_recent_spoken/_raw_dialog` 不再把半截话回喂给她，断"我说过半句话"的元叙事链）。
+   - 采用程度：**设计依据（摘要级）**，非机制复刻。
+
+2. **Hu et al. (2024). Reranking Overgenerated Responses for End-to-End Task-Oriented Dialogue Systems.** LREC-COLING 2024。URL：https://aclanthology.org/2024.lrec-main.1219/。**标题/出处级**（本轮 ACL 页面确认标题与存在；摘要正文仅抓到开头一句"End-to-end task-oriented dialogue systems are prone to…"，**未据其任何具体论点下结论**）。
+   - **对本轮修复的具体启发**：丁（被动应答语义复读）的正解=多候选→打分/重排选优，而非单一生成后放行。但任务明确禁止"每条发言的在线 LLM 裁判"，故本轮**只登记为后续方向**（passive↔passive 自回声未强制修复，见"未修"）。
+   - 采用程度：**问题定位参考**，未实现其方法。
+
+3. **Du (2026). Memory for Autonomous LLM Agents: Mechanisms, Evaluation, and Emerging Frontiers.** arXiv:2603.07670。**存在/标题级**（arxiv 列表页确认标题与 ID；本轮 export API 摘要字段返回空、abs 页摘要未取到，**内容不可得**——一切结论不以其为据，仅列为同主题综述待查）。
+
+4. **Deriu et al. (2021). Survey on Evaluation Methods for Dialogue Systems.** ACM Comput. Surv.；DOI 10.1145/3459637。**未能访问**（dl.acm.org 经代理返回 Cloudflare 挑战页"Just a moment…"，本轮无法核验正文/摘要）——**不作为任何设计依据**，仅记录为后续可引用的评测综述方向（重复率/多样性评测）。
+
+5. **Zhang et al. (2025). A Survey on the Memory Mechanism of LLM-based Agents.** DOI 10.1145/3748302。**未能访问**（同上 Cloudflare 拦截）——**不作为设计依据**，列为后续 related-work。
+
+> 诚实声明：第 4、5 条本轮**未读到任何内容**，不得在论文中以它们背书本轮改动；仅 1、2 有摘要/标题级接触并提供了方向性启发。
+
+## 本轮产生、且**由真实数据回放验证**的工程结论（可引用/回链）
+
+- **表层相似度无法区分"抽象结论换皮"，且强行降阈必误杀**（决定性回放，真 bge-small-zh 向量，21:49–22:25 的 20 条真实主动发言）：两两余弦中位仅 0.576、最高 0.944；相邻两条关键词 Jaccard 中位 0.127；去身份后核心概念簇 Jaccard 相邻≤0.5。**即便把"新证据"判据强制关死（最坏情形），0.86 余弦 ∪ 0.6 core-basis 的组合闸对 8 条真实反刍仍拦截 0 条**——因为她每轮真的换了比喻与新触点（齿轮→河边→灰尘光柱→尖塔地图→毛玻璃）。结论：这类反刍在表层文本/基座向量空间不可分，识别它需要语义级裁判（在线 LLM），而任务禁止逐条 LLM 裁判 → 刻意**不**用阈值硬压（误杀自主探索），表层闸只作"紧复写"安全网。
+- **真正的密度下降交给机制而非分类器**：① 反刍判定即抬 `inhibition_cooldown_s` 表达 floor（连续反刍自动拉开主动间隔，复用既有调度，不触小时硬限额）；② `semantic_repeat_max` 命中两次即废弃念头（防每拍重烧 LLM）；③ 历史残句是**有限集**，随 ring(30min)/ledger(k=24) 窗口自然滑出，污染自愈；④ 新残句由本轮之前的"残句闸"从源头堵住。
+- **prompt 引导 > 机械硬闸**：`PROACTIVE_EXPRESS` 增补两条通用底线（"同一感受别换比喻反复讲，要么给新东西要么 NO_SPEAK""为'能被接住'而说，少用反刍式空转反问收尾"），复用模型自身判断、零额外调用；不引入统一硬字数、不机械禁反问（遵守任务约束）。
+- **被动应答语义复读**：把被动回复登记进"已说念头环"（`note_spoken(text=…)`），使随后主动不复述刚答过的话（治主动侧 21:51↔21:52 类回声）；passive↔passive 自回声**未强制修**（需重排/重生成，风险高、属回复链重构，按任务"勿为统一重构"留作后续，见 Hu 2024 方向）。
+
+## 关联代码/测试锚点
+- `FAS-Cognitive/continuous_cognition.py`：`_semantic_repeat_hit` / `_core_basis` / `_has_new_evidence` / `_embed_text`；`_express` 语义闸与冷却；`note_delivery` 入环；`note_spoken(text=)`；`_spoken_ledger/_recent_spoken/_raw_dialog` 残句过滤。
+- `prompt_templates.py:PROACTIVE_EXPRESS`（两条反刍/可接续性底线）。
+- 测试：`tests/test_rumination_gates.py`（12 项，钉"换皮且无新料→拦 / 有新料→放行 / 无关话题→放行 / 残句过滤边界"）；回放脚本结论见上（真实向量、真实图谱）。
+- 局限：抽象结论级反刍的精确识别仍待一个**离线/低频**的裁判或重排机制（本轮刻意不引入逐条在线 LLM）。
+
+
+---
+
+# 第四部分 · 上下文/记忆协作与原生多轮改造（2026-10-29 追加）
+
+> 背景：诊断出 FAS 被动应答把近期对话**展平成文本塞进单条 human**（每次 msgs=2，
+> 从未用模型原生多轮）。据下列文献判断"要不要/怎么"引入原生消息历史。逐条标注
+> **本会话实际访问情况**，未读到的不作为设计依据。
+
+## 本会话确实读到、并影响了方案的
+1. **Lewis et al. (2020). Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks.** arXiv:2005.11401。**摘要级**（本轮 export API 读到摘要）。
+   - 影响：把"检索到的知识"与"生成"分工。据此把**图谱检索/情绪/证据/经历仍由 FAS 供给（放 system）**，而**近期真实对话交给原生消息**——不是让聊天历史取代认知系统，正合 RAG"外部知识 + 生成"的分工，但 FAS 的"知识"是图谱激活而非文档库（未照搬其稠密检索）。
+2. **Packer et al. (2023). MemGPT: Towards LLMs as Operating Systems.** arXiv:2310.08560。**摘要级**（本轮 export API 读到摘要：虚拟上下文/分页，主上下文 vs 外部存储）。
+   - 影响：直接启发本次取舍——**主上下文(工作窗)放最近真实轮次**，**较早历史/长期记忆交给 FAS 图谱与经历时间线按需召回**，而不是每轮把所有信息堆进一个 prompt。据此只做"近期若干轮转原生消息 + 避免与展平文本重复注入"，不引入其分页/自函数调用的重型机制（个人项目，避免过度工程）。
+3. **Park et al. (2023). Generative Agents.** arXiv:2304.03442。**摘要级**（本会话读到摘要，第一部分[7]亦引过）。
+   - 影响：记忆检索 recency×importance + reflection；本轮印证"让 Haru 承接过去话题"靠近期轮 + 图谱，而非无界上下文；未新增其反思合成（FAS 已有离线反思）。
+
+## 未能在本会话访问/仅标题、不作为具体依据
+4. **Zhang et al. (2025). A Survey on the Memory Mechanism of LLM-based Agents.** DOI 10.1145/3748302 —— ACM，本会话 Cloudflare 拦截，**未读到内容**，仅列为后续 related work。
+5. **Human-Inspired Memory Architecture for LLM Agents (Microsoft Research, 2026).** —— 本会话**未访问**，不据其下任何结论。
+6. **Baddeley (2012) Working Memory** / **Tulving (2002) Episodic Memory** —— Annual Reviews，本会话**未访问全文**；仅作概念性背景（工作记忆/情景记忆的功能区分），**不声称模型上下文=人类工作记忆**（任务书红线）。
+
+## 本次工程落地（对应上面启发，最小改动，可回滚）
+- 新增开关 `native_dialogue_context`（默认 False=逐字旧路径）：开启时被动应答
+  （`answer_question`/`answer_short`，社交与知识两支）把 `recent_dialogue` 经
+  `_recent_as_turns` 转成原生 user/assistant 消息，认知块/图谱证据仍进 system，
+  **并停止把同段对话展平进 user_prompt**（防重复注入）。主动表达链保持单 prompt
+  （自发念头非轮次承接），符合"旧路径适合处保留"。
+- 验证：应答 msgs 由恒为 2 变为出现 5/6/12（含真实历史）；末轮"我刚才说我卡在哪了"
+  能正确回指前几轮的"双发射手/被秒"——指代与话题连续性实测改善；无重复注入；
+  全量回归非预置失败 0。

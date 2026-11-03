@@ -144,6 +144,7 @@ def build_cognitive_context(*,
                             mood: str = None,
                             cognitive_events: list = None,
                             recent_dialogue: list = None,
+                            life_facts: list = None,
                             faiss_hits: list = None,
                             recalled_nodes: list = None,
                             tendencies: list = None,
@@ -280,6 +281,11 @@ def build_cognitive_context(*,
             "recalled": pv(recalled_nodes or [], "activation_topk"),
             "faiss_hits": pv(faiss_hits or [], "semantic_recall"),
             "recent_dialogue": pv(recent_dialogue or [], "chat_log"),
+            # 时间轴事实（2026-10-30）：真实行动记录（谁、何时、做了什么），
+            # 回答"什么时候/上次干嘛"唯一的时间锚——此前只有主动路径有账本，
+            # 回答侧全靠节点"生于"猜时间（"前天/第三幕"编造实锤）。
+            "life_facts": [str(x) for x in (life_facts or [])
+                           if str(x).strip()],
         },
         "motivation": {
             "tendencies": pv(tendencies or [], "disposition_store"),
@@ -352,16 +358,26 @@ def build_outline(decision: dict, evidence: dict, constraints: list,
     }
 
 
-def compile_for_language(ctx: dict, *, path: str = "L2") -> dict:
+def compile_for_language(ctx: dict, *, path: str = "L2",
+                         grounded: bool = False) -> dict:
     """从完整 Cognitive Context 编译出语言实现层的输入（扁平、向后兼容）。
 
-    L2：输出键与重构前的 _cog_ctx 完全一致（nlp_processor 直接消费），
-        另加 "decision"/"action_evidence"（升级的证据渲染契约）。
-    L1：精简——只给短回应真正需要的：决定/约束/证据状态/心情/最近对话。
-    相关性筛选原则：decision 优先、evidence 高于计划、当前 attention
-    优先于无关历史；图谱记忆条目由调用方（topk_nodes）控制，本函数
-    不再扩大上下文。
+    grounded=True（修法A·源头对齐，2026-10-29）：**不把**"她此刻的情绪/
+    内心状态切片 + 对方的言外行为/对话行为/回应期待/建议回应目标/行为倾向"
+    交给语言模型——这些只用于调度层（要不要说/何时说/回哪件事）。从源头
+    不再邀请模型"表演内心、解读潜台词"，而不是在下游一道道贴否决闸。
+    保留：用户原话、近期对话、事实/证据/世界状态、长度与是否回应等约束。
     """
+    def _strip(d: dict) -> dict:
+        if not grounded or not isinstance(d, dict):
+            return d
+        for k in ("mood", "illocutionary_act", "dialogue_act",
+                  "response_expectation", "suggested_reply_goals",
+                  "speech_act_landscape", "behavior_tendencies",
+                  "cognitive_state", "cognitive_demand", "cognitive_gap",
+                  "speech_act"):
+            d.pop(k, None)
+        return d
     if not ctx:
         return {}
     perception = ctx.get("perception") or {}
@@ -376,7 +392,7 @@ def compile_for_language(ctx: dict, *, path: str = "L2") -> dict:
     env = _val(perception.get("environment")) or {}
 
     if path == "L1":
-        return {
+        return _strip({
             "path": "L1",
             "decision": {
                 "should_respond": decision.get("should_respond", True),
@@ -403,7 +419,7 @@ def compile_for_language(ctx: dict, *, path: str = "L2") -> dict:
                 "concept": (_val(state.get("speech_act_landscape")) or {}).get("concept"),
                 "activation": (_val(state.get("speech_act_landscape")) or {}).get("activation"),
             },
-        }
+        })
 
     # ── L2：与旧 _cog_ctx 键完全兼容 + decision/evidence 升级 ──
     compiled = {
@@ -432,6 +448,7 @@ def compile_for_language(ctx: dict, *, path: str = "L2") -> dict:
         "mc_action": (evidence.get("mc_action") or {}).get("raw") or None,
         "mc_session": (evidence.get("mc_session") or {}).get("raw") or None,
         "recent_dialogue": _val(memory.get("recent_dialogue")) or [],
+        "recent_facts": _val(memory.get("life_facts")) or [],
         "world_state": _val(state.get("world_state")) or {},
         "mood": _val(state.get("mood")),
         "cognitive_events": _val(state.get("cognitive_events")) or [],
@@ -452,7 +469,7 @@ def compile_for_language(ctx: dict, *, path: str = "L2") -> dict:
         "eye_evidence": evidence.get("eye_result") or {},
         "voice_evidence": evidence.get("voice_speak") or {},
     }
-    return compiled
+    return _strip(compiled)
 
 
 def debug_view(ctx: dict) -> dict:

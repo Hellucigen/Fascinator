@@ -1,0 +1,9 @@
+{
+  "name": "social_hellucigen",
+  "type": "semantic",
+  "enabled": true,
+  "priority": 8,
+  "description": "由 Social/_memscan 社交图谱导入：用户社交圈(语义)+ 带日期交互(情景)；source=social_import/trust=reported，客观实体附 claude_prior 未核实补充。",
+  "author": "social_import",
+  "version": "1.0"
+}

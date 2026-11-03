@@ -153,10 +153,20 @@ check("S4b 内容节点 source=browse 也认偶遇（活动壳衰减后 basis �
 u1 = _CC.build_proactive_user(_fake, ci_mouse, "【ctx】狼蛛昆仑 L5",
                               raw_no_user)
 check("S5 场景块进入用户侧 prompt 且定调完整",
-      "【这次说话的场景】偶遇小事" in u1 and "不必收成一个道理" in u1)
+      "【这次说话的场景】偶遇小事" in u1 and "别把两件不相关的事缝在一起" in u1)
+check("S5b 偶遇场景不再发'联想随意'通行证（2026-10-30 强行桥接根修）",
+      "联想随意" not in u1)
 check("S6 素材未被删（basis 事实仍在 prompt）", "狼蛛昆仑 L5" in u1)
 check("S7 场景随 CI 留痕（气泡/审计可查）",
       (ci_mouse.extra_attrs or {}).get("scene") == "偶遇小事")
+# S8 新鲜度：带真实 created 的旧活动节点不再触发"偶遇小事"
+sem(kg, "Activity_research_stalled_旧", act=0.5, type="activity_experience")
+kg.nodes["Activity_research_stalled_旧"].created = "2026/10/18 00:59:46"
+check("S8 90min 前的活动节点 → 空闲随想（旧研究搁置≠刚遇到的事）",
+      scene_for_ci(Node(id="CI_x8", extra_attrs={
+          "type": "communication_intention",
+          "basis": ["Activity_research_stalled_旧"]}), raw_no_user, kg
+      )[0] == "空闲随想")
 u2 = _CC.build_proactive_user(_fake, ci_mouse, "【ctx】", raw_user_deep)
 check("S8 闲聊延续定调允许深入（没有压浅话术）",
       "往深里说完全合法" in u2 and "别把它搬来" not in u2)

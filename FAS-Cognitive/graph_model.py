@@ -402,6 +402,23 @@ class Edge:
     def touch(self):
         self.last_access = now_str()
 
+    def observe(self, source: str = None, weight_hint: float = None):
+        """证据累积原语（2026-10-30 情景→语义学习闭环）：同一知识/关系再次
+        被观察到时，累加支持次数与来源清单，而不是重复加边或只取 max 权重
+        ——跨情景一致性（n_observations + 独立来源数）是置信度演化的依据。
+        weight 仍只升不降（削弱归既有遗忘/衰减/证据加权机制管）。"""
+        ea = self.extra_attrs or {}
+        ea["n_observations"] = int(ea.get("n_observations") or 0) + 1
+        srcs = list(ea.get("observation_sources") or [])
+        if source and source not in srcs[-8:]:
+            srcs.append(source)
+        ea["observation_sources"] = srcs[-8:]
+        if weight_hint is not None and float(weight_hint) > self.weight:
+            self.weight = float(max(-2.0, min(2.0, weight_hint)))
+        self.extra_attrs = ea
+        self.touch()
+        return self
+
     def to_dict(self):
         return {
             "src": self.src,

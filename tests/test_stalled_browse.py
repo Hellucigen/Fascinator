@@ -6,9 +6,11 @@ import sys
 import tempfile
 import time
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.path.join(os.path.dirname(
-    os.path.dirname(os.path.abspath(__file__))), "FAS-Cognitive"))
+_r = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, _r)
+_cog = os.environ.get("FAS_COG_ROOT") or os.path.join(_r, "FAS-Cognitive")
+if os.path.isdir(_cog) and _cog not in sys.path:
+    sys.path.insert(0, _cog)
 import logging                                    # noqa: E402
 logging.disable(logging.WARNING)
 

@@ -9,6 +9,9 @@ import sys
 
 _r = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, _r)
+_cog = os.environ.get("FAS_COG_ROOT") or os.path.join(_r, "FAS-Cognitive")
+if os.path.isdir(_cog) and _cog not in sys.path:
+    sys.path.insert(0, _cog)
 from sts2_sim import world as W                    # noqa: E402
 from sts2_sim import brain as B                    # noqa: E402
 

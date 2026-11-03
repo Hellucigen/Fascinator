@@ -78,6 +78,16 @@ class ChannelHub:
         self.poll_interval_s = float(poll_interval_s)
         self.max_queue = int(max_queue)
         self.max_age_s = float(max_age_s)
+        # 入站去抖合并（2026-10-29"连发三条被回三遍"根修）：同一发送者在
+        # 此窗口内的连续 user 消息并进一个回合，只回一次。0=关闭。
+        self.debounce_window_s = float(
+            (self.config or {}).get("channel_debounce_window_s", 15.0))
+        self.debounce_max_merge = int(
+            (self.config or {}).get("channel_debounce_max_merge", 6))
+        # 静默等待：该发送者连续消息之间"安静"够久才处理（治被时间隔开、
+        # 跨轮询边界的连发——光并已在队列的接不住这种）。0=关闭。
+        self.debounce_silence_s = float(
+            (self.config or {}).get("channel_debounce_silence_s", 5.0))
 
         self.stats = {"polled": 0, "accepted": 0, "answered": 0, "dropped_old": 0,
                       "dropped_full": 0, "ignored_self": 0, "observed_other": 0,
@@ -220,6 +230,14 @@ class ChannelHub:
             with self._lock:
                 if not self._queue:
                     break
+                # 静默等待（连发去抖）：队首这条的发送者若在 silence 窗内
+                # 还有更新的消息到达，说明一串话还没说完——本轮不处理，等
+                # 安静下来一次并掉（治"隔几秒连发、跨轮询边界接不住"）。
+                head, head_at = self._queue[0]
+                if (self.debounce_silence_s > 0
+                        and head.get("kind") in (KIND_USER, KIND_OTHER)
+                        and self._burst_settling(head, now)):
+                    break
                 msg, at = self._queue.popleft()
             age = now - at
             if age > self.max_age_s:
@@ -231,6 +249,8 @@ class ChannelHub:
                     source="channel", channel=msg.get("channel"),
                     sender=msg.get("sender"), reason="queue_age")
                 continue
+            # 入站去抖：把同一发送者短窗口内的连发并成一回合（"回三遍"根修）
+            msg = self._merge_burst(msg, at)
             if self._run_turn(msg):
                 answered += 1
             # 一轮只处理一条：认知回合本身要几秒到几十秒，不在这里连续阻塞
@@ -238,6 +258,53 @@ class ChannelHub:
 
         return {"fetched": fetched, "accepted": accepted, "answered": answered,
                 "queue": len(self._queue), "stats": dict(self.stats)}
+
+    def _burst_settling(self, head, now):
+        """队首这条的发送者是否"还在连发"：队列里该 (通道,发送者) 最新一条
+        到达时刻距今 < silence 窗 → 还没安静下来，先别处理（等下一轮）。
+        调用方须持 self._lock。"""
+        ch, sd = head.get("channel"), head.get("sender")
+        newest = 0.0
+        for m, a in self._queue:
+            if (m.get("channel") == ch and m.get("sender") == sd
+                    and m.get("kind") in (KIND_USER, KIND_OTHER)):
+                newest = max(newest, a)
+        return (now - newest) < self.debounce_silence_s
+
+    def _merge_burst(self, msg, at):
+        """把队列里紧随其后、来自同一 (通道, 发送者) 的 user 消息并进 msg。
+        只合并：kind==user、同 channel+sender、到达时刻落在 msg 的
+        debounce_window_s 内、且不超过 debounce_max_merge 条。合并后这些条
+        从队列移除（登记 _seen 防重复处理），文本按到达顺序拼接。"""
+        if self.debounce_window_s <= 0 or msg.get("kind") not in (
+                KIND_USER, KIND_OTHER):
+            return msg
+        ch, sd = msg.get("channel"), msg.get("sender")
+        merged_texts = [msg.get("text", "")]
+        with self._lock:
+            rest = []
+            absorbed = 0
+            for m, a in list(self._queue):
+                if (absorbed < self.debounce_max_merge
+                        and m.get("kind") in (KIND_USER, KIND_OTHER)
+                        and m.get("channel") == ch and m.get("sender") == sd
+                        and abs(a - at) <= self.debounce_window_s):
+                    merged_texts.append(m.get("text", ""))
+                    if m.get("key"):
+                        self._seen.append(m["key"])
+                    absorbed += 1
+                else:
+                    rest.append((m, a))
+            if absorbed:
+                # 保留原队列顺序，剔除被并入的
+                self._queue.clear()
+                self._queue.extend(rest)
+                out = dict(msg)
+                out["text"] = "\n".join(t for t in merged_texts if t)[:2000]
+                logger.info("[Channel] 入站去抖：并 %d 条连发为一回合（同 %s/%s）",
+                            len(merged_texts), ch, sd)
+                return out
+        return msg
 
     # ── 内部：归一化 / 策略 / 回合 / 回复 ────────────────
 

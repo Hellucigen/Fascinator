@@ -1,0 +1,6216 @@
+{
+ "nodes": [
+  {
+   "id": "soc_p_user",
+   "weight": 0.5,
+   "activation": 0.1,
+   "label": "declarative-semantic",
+   "graph_space": "semantic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_fact",
+    "social_kind": "person",
+    "text": "用户/Hellucigen",
+    "subtype": "语料主体·关系发动机",
+    "aliases": [
+     "Hellucigen",
+     "Theresru(2131203697)",
+     "闫凯麟/Kailin Yan",
+     "徐子航",
+     "王璇",
+     "坨哥(被称)"
+    ],
+    "source": "social_import",
+    "actor": "user",
+    "trust": "reported",
+    "source_ref": "people#用户",
+    "attr_relation": "语料主体；组1'Theresru(2131203697)'同号，疑其另一账号未单列",
+    "attr_dynamics": "一切关系的发动机：刷屏@、组局开服、跑腿垫钱换在场；情感只在梗与深夜独白，对话多零回应",
+    "attr_warmth": "neutral",
+    "attr_evidence": "[2026-10-29]“就是没有天天有人惦记我”"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_p_hm",
+   "weight": 0.5,
+   "activation": 0.1,
+   "label": "declarative-semantic",
+   "graph_space": "semantic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_fact",
+    "social_kind": "person",
+    "text": "hm/红毛/哈姆（966812449群主）",
+    "subtype": "群核心",
+    "aliases": [
+     "hm",
+     "红毛",
+     "哈姆",
+     "深深包租公",
+     "hhxs(混用存疑)"
+    ],
+    "source": "social_import",
+    "actor": "user",
+    "trust": "reported",
+    "source_ref": "people#hm",
+    "attr_relation": "最在意又最怨的群核心",
+    "attr_dynamics": "压包等其下班、求报销机票、托问日企；又牵头建'无红毛新群'、怨其恋爱单机抛下众人",
+    "attr_warmth": "conflicted",
+    "attr_evidence": "[2026-06-24]“hm集中了我在互联网上看到的所有恶意”"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_p_ln",
+   "weight": 0.5,
+   "activation": 0.1,
+   "label": "declarative-semantic",
+   "graph_space": "semantic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_fact",
+    "social_kind": "person",
+    "text": "Ln/机长（2074727950）",
+    "subtype": "长期单聊密友",
+    "aliases": [
+     "Ln",
+     "机长"
+    ],
+    "source": "social_import",
+    "actor": "user",
+    "trust": "reported",
+    "source_ref": "people#Ln",
+    "attr_relation": "近一年半唯一长期单聊密友",
+    "attr_dynamics": "共享R18画师维系、代付代注册、互寄礼物",
+    "attr_warmth": "close",
+    "attr_evidence": "[2026-06-10]“到时候送你个steam小礼物”"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_p_yul",
+   "weight": 0.5,
+   "activation": 0.1,
+   "label": "declarative-semantic",
+   "graph_space": "semantic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_fact",
+    "social_kind": "person",
+    "text": "YuL6215（3011965921，义父/老大）",
+    "subtype": "最亲密又最不安的网友",
+    "aliases": [
+     "YuL6215",
+     "义父",
+     "老大"
+    ],
+    "source": "social_import",
+    "actor": "user",
+    "trust": "reported",
+    "source_ref": "people#YuL6215",
+    "attr_relation": "最亲密又最令其不安的网友",
+    "attr_dynamics": "用户刷屏求助、对方常'忙着呢'且两次真删好友但有求必应；用户坦白网恋家事密码",
+    "attr_warmth": "conflicted",
+    "attr_evidence": "[2026-09-07]“你真的会找我玩吗,我怕你忘了”"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_p_ykb",
+   "weight": 0.5,
+   "activation": 0.1,
+   "label": "declarative-semantic",
+   "graph_space": "semantic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_fact",
+    "social_kind": "person",
+    "text": "月狂病（1158824415）",
+    "subtype": "同城同校最亲密网友",
+    "aliases": [
+     "月狂病",
+     "日语哥",
+     "红毛(混用存疑)",
+     "ryg"
+    ],
+    "source": "social_import",
+    "actor": "user",
+    "trust": "reported",
+    "source_ref": "people#月狂病",
+    "attr_relation": "最亲密网友、同城同校",
+    "attr_dynamics": "互怼+实互助：梯子、交账号、远程帮部署AI生图；两度删友又加回",
+    "attr_warmth": "close",
+    "attr_evidence": "[2026-10-22]“还是没帮上忙吗”"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_p_lzt",
+   "weight": 0.5,
+   "activation": 0.1,
+   "label": "declarative-semantic",
+   "graph_space": "semantic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_fact",
+    "social_kind": "person",
+    "text": "菜市场买花/刘子韬（2694379741）",
+    "subtype": "高中起最铁男性好友",
+    "aliases": [
+     "菜市场买花",
+     "刘子韬"
+    ],
+    "source": "social_import",
+    "actor": "user",
+    "trust": "reported",
+    "source_ref": "people#刘子韬",
+    "attr_relation": "高中起最铁男性好友",
+    "attr_dynamics": "骂街式亲密、关心裹在对骂里；近两年对方更坚持发起",
+    "attr_warmth": "close",
+    "attr_evidence": "[2026-01-05]“都jb哥们”"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_p_hui",
+   "weight": 0.5,
+   "activation": 0.1,
+   "label": "declarative-semantic",
+   "graph_space": "semantic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_fact",
+    "social_kind": "person",
+    "text": "辉/yzh/小辉（3619801673等）",
+    "subtype": "长期游友兼群管理",
+    "aliases": [
+     "辉",
+     "yzh",
+     "小辉",
+     "郭增辉?",
+     "柚子辉?",
+     "性压抑小辉?"
+    ],
+    "source": "social_import",
+    "actor": "user",
+    "trust": "reported",
+    "source_ref": "people#辉",
+    "attr_relation": "长期游友兼群管理",
+    "attr_dynamics": "互删互加从不真断、互损给实在安慰；后夺权'清算'其管理员身份",
+    "attr_warmth": "close",
+    "attr_evidence": "[2024-11-24]“没人喜欢我”/“我喜欢你”/“你不喜欢我”"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_p_tg",
+   "weight": 0.5,
+   "activation": 0.1,
+   "label": "declarative-semantic",
+   "graph_space": "semantic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_fact",
+    "social_kind": "person",
+    "text": "坨哥/tg（托格·鸡哥的坨吧）",
+    "subtype": "开黑求带对象兼恋爱军师",
+    "aliases": [
+     "坨哥",
+     "tg",
+     "托格",
+     "鸡哥的坨吧",
+     "纪念账号-腼腆坨哥"
+    ],
+    "source": "social_import",
+    "actor": "user",
+    "trust": "reported",
+    "source_ref": "people#坨哥",
+    "attr_relation": "开黑求带对象兼恋爱'军师'",
+    "attr_dynamics": "2024-12因恋爱删用户、2026-10主动加回；一号转带AI自动回复的纪念账号、群以玩梗维系",
+    "attr_warmth": "conflicted",
+    "attr_evidence": "[2024-12-12]“我刚被坨哥删了”"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_p_yyw",
+   "weight": 0.5,
+   "activation": 0.1,
+   "label": "declarative-semantic",
+   "graph_space": "semantic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_fact",
+    "social_kind": "person",
+    "text": "yyw/冈门友雪",
+    "subtype": "音游密友转决裂",
+    "aliases": [
+     "yyw",
+     "冈门友雪"
+    ],
+    "source": "social_import",
+    "actor": "user",
+    "trust": "reported",
+    "source_ref": "people#yyw",
+    "attr_relation": "音游密友转决裂前密友",
+    "attr_dynamics": "早期全程带用户玩；后踢用户出群删QQ/Steam，用户记账式未了",
+    "attr_warmth": "conflicted",
+    "attr_evidence": "[2025-12-02]“把我踹出去之后给我qqsteam全删了”"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_p_debu",
+   "weight": 0.5,
+   "activation": 0.1,
+   "label": "declarative-semantic",
+   "graph_space": "semantic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_fact",
+    "social_kind": "person",
+    "text": "でぶでぶでぶでぶ（545799196）",
+    "subtype": "十年老网友",
+    "aliases": [
+     "でぶ",
+     "でぶでぶでぶでぶ"
+    ],
+    "source": "social_import",
+    "actor": "user",
+    "trust": "reported",
+    "source_ref": "people#でぶでぶでぶでぶ",
+    "attr_relation": "高中时代唯一深聊、十年老网友",
+    "attr_dynamics": "对方安排互肝、给志愿建议；高考后断崖降温",
+    "attr_warmth": "close",
+    "attr_evidence": "[2024-12-19]“活到宇宙死…了解世界的本质”"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_p_real",
+   "weight": 0.5,
+   "activation": 0.1,
+   "label": "declarative-semantic",
+   "graph_space": "semantic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_fact",
+    "social_kind": "person",
+    "text": "Realprea（3523587075）",
+    "subtype": "兴趣密友",
+    "aliases": [
+     "Realprea",
+     "非现实生活"
+    ],
+    "source": "social_import",
+    "actor": "user",
+    "trust": "reported",
+    "source_ref": "people#Realprea",
+    "attr_relation": "因《非现实生活》结缘的兴趣密友",
+    "attr_dynamics": "互诉孤独、共建MC服务器；用户备考失联、2026-10沉寂",
+    "attr_warmth": "warm",
+    "attr_evidence": "[2025-11-29]“再尝试一下必要的人际交往”"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_p_fasc",
+   "weight": 0.5,
+   "activation": 0.1,
+   "label": "declarative-semantic",
+   "graph_space": "semantic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_fact",
+    "social_kind": "person",
+    "text": "Fascinator（3823748518）",
+    "subtype": "2026-10新深聊·情感浓度最高",
+    "aliases": [
+     "Fascinator"
+    ],
+    "source": "social_import",
+    "actor": "user",
+    "trust": "reported",
+    "source_ref": "people#Fascinator",
+    "attr_relation": "2026-10新深聊、情感浓度最高；该段用户侧含AI式推理日志（HORMONE_CHAIN_TEST），疑自动化人格承载",
+    "attr_dynamics": "互诉慢性孤独，对方有'不想再来下一世'消极念头",
+    "attr_warmth": "close",
+    "attr_evidence": "[2026-10-29]“我也不知道问题出在哪”"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_p_she",
+   "weight": 0.5,
+   "activation": 0.1,
+   "label": "declarative-semantic",
+   "graph_space": "semantic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_fact",
+    "social_kind": "person",
+    "text": "「她」（2025-09日语歌学妹）",
+    "subtype": "疑似首个暧昧对象",
+    "aliases": [
+     "她",
+     "日语歌学妹"
+    ],
+    "source": "social_import",
+    "actor": "user",
+    "trust": "reported",
+    "source_ref": "people#「她」",
+    "attr_relation": "疑似首个暧昧对象",
+    "attr_dynamics": "对方主动约游戏请奶茶，用户群内直播又否认，月底转淡、发现其拿室友当树洞",
+    "attr_warmth": "conflicted",
+    "attr_evidence": "[2025-09-05]“第一次有同龄女孩主动和我互动”"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_p_roommates",
+   "weight": 0.5,
+   "activation": 0.1,
+   "label": "declarative-semantic",
+   "graph_space": "semantic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_fact",
+    "social_kind": "person",
+    "text": "室友群（'那个人'与博哥/宋浩/龙哥）",
+    "subtype": "大学同住",
+    "aliases": [
+     "室友",
+     "杨晨旭?",
+     "尹抚丞?",
+     "张博奕?",
+     "博哥",
+     "宋浩",
+     "龙哥"
+    ],
+    "source": "social_import",
+    "actor": "user",
+    "trust": "reported",
+    "source_ref": "people#室友群",
+    "attr_relation": "大学同住",
+    "attr_dynamics": "2025冷战断交宣言、2026带饭陪护承诺，按时间演变合并存冲突",
+    "attr_warmth": "conflicted",
+    "attr_evidence": "[2025-06-09]“为了不和我说话…买了个空调遥控器”"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_p_family",
+   "weight": 0.5,
+   "activation": 0.1,
+   "label": "declarative-semantic",
+   "graph_space": "semantic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_fact",
+    "social_kind": "person",
+    "text": "家人（父母/姥姥/妹妹）",
+    "subtype": "现实家庭",
+    "aliases": [
+     "父母",
+     "姥姥",
+     "妹妹"
+    ],
+    "source": "social_import",
+    "actor": "user",
+    "trust": "reported",
+    "source_ref": "people#家人",
+    "attr_relation": "现实家庭",
+    "attr_dynamics": "安排工作城市施压；低保、助学贷款、父罚款2.7万且2026-10住院、姥姥病重",
+    "attr_warmth": "conflicted",
+    "attr_evidence": "[2026-06-11]“助学贷欠2万”"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_p_anon514",
+   "weight": 0.5,
+   "activation": 0.1,
+   "label": "declarative-semantic",
+   "graph_space": "semantic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_fact",
+    "social_kind": "person",
+    "text": "(无名)（514306894）",
+    "subtype": "核心群最活跃·高中即识最铁旧友",
+    "aliases": [
+     "(无名)",
+     "514306894"
+    ],
+    "source": "social_import",
+    "actor": "user",
+    "trust": "reported",
+    "source_ref": "people#(无名)514306894",
+    "attr_relation": "核心群「操什么？」最活跃、高中即识最铁旧友",
+    "attr_dynamics": "对等互服务：代取快递买币、替点餐；用户逐字复读其措辞",
+    "attr_warmth": "close",
+    "attr_evidence": "[2025-10-20]“你的孜然牛肉好了”"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_p_circleA",
+   "weight": 0.5,
+   "activation": 0.1,
+   "label": "declarative-semantic",
+   "graph_space": "semantic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_fact",
+    "social_kind": "person",
+    "text": "密友圈A（开黑互借核心圈）",
+    "subtype": "聚合节点·互动最持续",
+    "aliases": [
+     "古戈尔空气",
+     "dusk017",
+     "EchoFOXX",
+     "WithiCaine",
+     "yaa1204xx",
+     "言言鑫",
+     "永火",
+     "111",
+     "hhxs好好先生",
+     "2927zxcvb",
+     "蜘蛛网",
+     "坨孙"
+    ],
+    "source": "social_import",
+    "actor": "user",
+    "trust": "reported",
+    "source_ref": "people#密友圈A",
+    "attr_relation": "多层开黑互借圈，互动最持续",
+    "attr_dynamics": "部分对方更主动（古戈尔/でぶ式惦记）、互寄礼物令牌；hhxs/2927/WithiCaine有冲突后修复道歉",
+    "attr_warmth": "close",
+    "attr_evidence": "[2026-02-17] dusk017“爱你”"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_p_circleB",
+   "weight": 0.5,
+   "activation": 0.1,
+   "label": "declarative-semantic",
+   "graph_space": "semantic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_fact",
+    "social_kind": "person",
+    "text": "玩伴泛交B（游戏群·同校弱连接）",
+    "subtype": "聚合节点·弱连接",
+    "aliases": [
+     "1471",
+     "伍拾柒wyb57",
+     "QA Q",
+     "gugu",
+     "二次元大王·cbs",
+     "陈博士",
+     "若叶睦",
+     "火爆辣椒",
+     "RawLe·lml",
+     "波特兰电台",
+     "意大利通心粉",
+     "刘石"
+    ],
+    "source": "social_import",
+    "actor": "user",
+    "trust": "reported",
+    "source_ref": "people#玩伴泛交B",
+    "attr_relation": "游戏群·同校互助弱连接",
+    "attr_dynamics": "约玩借号资源互换；二次元大王察觉情绪陪玩；tds面基后闹掰、emp失联；dsb0518与'闫凯麟'重名存疑",
+    "attr_warmth": "warm",
+    "attr_evidence": "[2026-10-11]“好像没怎么见你玩粥了”"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_p_zombie",
+   "weight": 0.5,
+   "activation": 0.1,
+   "label": "declarative-semantic",
+   "graph_space": "semantic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_fact",
+    "social_kind": "person",
+    "text": "单向/僵尸联系人",
+    "subtype": "聚合节点·添加即沉寂",
+    "aliases": [
+     "(无名)(0)",
+     "(2010741172)",
+     "tairitsu",
+     "TheKeepss",
+     "Redbeligt",
+     "RORO",
+     "Veritas097"
+    ],
+    "source": "social_import",
+    "actor": "user",
+    "trust": "reported",
+    "source_ref": "people#单向/僵尸联系人",
+    "attr_relation": "未备注或添加即沉寂",
+    "attr_dynamics": "两年每日数百条媒体零文字、或一次互助即永寂——好友数与真实连接严重失衡；Redbeligt自称'我是Hellucigen'",
+    "attr_warmth": "distant",
+    "attr_evidence": "[2024-09~2026-10] 无名账号文件1761行起每日媒体消息无文字"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_p_scholar",
+   "weight": 0.5,
+   "activation": 0.1,
+   "label": "declarative-semantic",
+   "graph_space": "semantic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_fact",
+    "social_kind": "person",
+    "text": "学术权威（唐杰/邱锡鹏/刘知远/导员/JETAI）",
+    "subtype": "聚合节点·纵向憧憬对象",
+    "aliases": [
+     "唐杰",
+     "邱锡鹏",
+     "刘知远",
+     "导员",
+     "JETAI"
+    ],
+    "source": "social_import",
+    "actor": "user",
+    "trust": "reported",
+    "source_ref": "people#学术权威",
+    "attr_relation": "纵向憧憬对象",
+    "attr_dynamics": "仅唐杰回信令其激动；致谢/求背书私信均先写进备忘独白",
+    "attr_warmth": "warm",
+    "attr_evidence": "[2025-05-05]“能收到您的回信让我非常激动”"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_p_laoWang",
+   "weight": 0.5,
+   "activation": 0.1,
+   "label": "declarative-semantic",
+   "graph_space": "semantic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_fact",
+    "social_kind": "person",
+    "text": "老王/OceanZuke（北海道旅伴）",
+    "subtype": "已决裂旅伴",
+    "aliases": [
+     "老王",
+     "OceanZuke"
+    ],
+    "source": "social_import",
+    "actor": "user",
+    "trust": "reported",
+    "source_ref": "events#2025-09",
+    "attr_relation": "曾同行北海道，2025-09自陈大吵后半年不联系",
+    "attr_dynamics": "冲突即断交的样本：大吵→半年无联系",
+    "attr_warmth": "conflicted",
+    "attr_evidence": "[2025-09] 坦白与老王北海道大吵半年不联系、自陈母胎solo18年"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_g_966",
+   "weight": 0.5,
+   "activation": 0.1,
+   "label": "declarative-semantic",
+   "graph_space": "semantic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_fact",
+    "social_kind": "social_group",
+    "text": "群·966812449（hm群主的核心群）",
+    "subtype": "QQ群",
+    "aliases": [
+     "966812449",
+     "艾斯爱慕俱乐部?",
+     "嘻嘻米托…中心?",
+     "哥布林巢穴?"
+    ],
+    "source": "social_import",
+    "actor": "user",
+    "trust": "reported",
+    "source_ref": "entities#QQ群 + people#hm",
+    "attr_relation": "2024-2026主要社交场之一",
+    "attr_dynamics": "hm任群主；用户在此压包、刷屏、被'清算'管理员、怨hm恋爱单机",
+    "attr_warmth": "conflicted",
+    "attr_evidence": "[2026-06-24]“hm集中了我在互联网上看到的所有恶意”（该群群主）"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_g_cao",
+   "weight": 0.5,
+   "activation": 0.1,
+   "label": "declarative-semantic",
+   "graph_space": "semantic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_fact",
+    "social_kind": "social_group",
+    "text": "群·「操什么？」",
+    "subtype": "QQ群·核心群",
+    "aliases": [
+     "操什么？"
+    ],
+    "source": "social_import",
+    "actor": "user",
+    "trust": "reported",
+    "source_ref": "people#(无名)514306894 + entities#QQ群",
+    "attr_relation": "(无名)514306894 所在、最活跃的核心群",
+    "attr_dynamics": "对等互服务发生地；用户逐字复读其措辞",
+    "attr_warmth": "close",
+    "attr_evidence": "[2025-10-20]“你的孜然牛肉好了”"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_g_mush",
+   "weight": 0.5,
+   "activation": 0.1,
+   "label": "declarative-semantic",
+   "graph_space": "semantic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_fact",
+    "social_kind": "social_group",
+    "text": "群·赛博蘑菇养殖场",
+    "subtype": "QQ群",
+    "aliases": [
+     "赛博蘑菇养殖场"
+    ],
+    "source": "social_import",
+    "actor": "user",
+    "trust": "reported",
+    "source_ref": "events#2026-04~09 + entities#QQ群",
+    "attr_relation": "2026-09底用户被禁言移出、需等对方拉回",
+    "attr_dynamics": "退群—哄回—禁言循环的一环",
+    "attr_warmth": "conflicted",
+    "attr_evidence": "[2026-09] 被禁言移出蘑菇养殖场、需等对方拉回"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_g_inc",
+   "weight": 0.5,
+   "activation": 0.1,
+   "label": "declarative-semantic",
+   "graph_space": "semantic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_fact",
+    "social_kind": "social_group",
+    "text": "自建群·Hellucigen.Inc / The Institute（备忘独白）",
+    "subtype": "QQ群·自建",
+    "aliases": [
+     "Hellucigen.Inc",
+     "The Institute",
+     "自建备忘群"
+    ],
+    "source": "social_import",
+    "actor": "user",
+    "trust": "reported",
+    "source_ref": "patterns#7 + entities#QQ群",
+    "attr_relation": "用户自建的草稿—中转独白场",
+    "attr_dynamics": "致谢/道歉/检讨先写于此；16个月950余条独白，几乎单人",
+    "attr_warmth": "neutral",
+    "attr_evidence": "[2024-09~2026-10] 表达经'草稿—中转'：16个月950余条独白、密码/key/地址随手贴群"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_g_nohm",
+   "weight": 0.5,
+   "activation": 0.1,
+   "label": "declarative-semantic",
+   "graph_space": "semantic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_fact",
+    "social_kind": "social_group",
+    "text": "群·'无红毛新群'",
+    "subtype": "QQ群·绕行产物",
+    "aliases": [
+     "无红毛新群"
+    ],
+    "source": "social_import",
+    "actor": "user",
+    "trust": "reported",
+    "source_ref": "people#hm",
+    "attr_relation": "hm 牵头绕开自身怨怼对象所建的新群",
+    "attr_dynamics": "圈子只收缩、以建新群方式重组",
+    "attr_warmth": "conflicted",
+    "attr_evidence": "[2026-06-24前后] 又牵头建'无红毛新群'"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_c_ln",
+   "weight": 0.5,
+   "activation": 0.1,
+   "label": "declarative-semantic",
+   "graph_space": "semantic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_fact",
+    "social_kind": "chat_channel",
+    "text": "单聊·Ln/机长",
+    "subtype": "单聊会话",
+    "aliases": [],
+    "source": "social_import",
+    "actor": "user",
+    "trust": "reported",
+    "source_ref": "people#Ln + ask背景'单聊75会话'",
+    "attr_relation": "近一年半唯一长期单聊",
+    "attr_dynamics": "共享R18画师、代付代注册、互寄礼物",
+    "attr_warmth": "close",
+    "attr_evidence": "[2026-06-10]“到时候送你个steam小礼物”"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_c_yul",
+   "weight": 0.5,
+   "activation": 0.1,
+   "label": "declarative-semantic",
+   "graph_space": "semantic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_fact",
+    "social_kind": "chat_channel",
+    "text": "单聊·YuL6215",
+    "subtype": "单聊会话",
+    "aliases": [],
+    "source": "social_import",
+    "actor": "user",
+    "trust": "reported",
+    "source_ref": "people#YuL6215",
+    "attr_relation": "刷屏求助与坦白家事的主通道",
+    "attr_dynamics": "用户刷屏求助、坦白网恋家事密码；对方常'忙着呢'且两度真删好友",
+    "attr_warmth": "conflicted",
+    "attr_evidence": "[2026-09-07]“你真的会找我玩吗,我怕你忘了”"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_c_ykb",
+   "weight": 0.5,
+   "activation": 0.1,
+   "label": "declarative-semantic",
+   "graph_space": "semantic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_fact",
+    "social_kind": "chat_channel",
+    "text": "单聊·月狂病",
+    "subtype": "单聊会话",
+    "aliases": [],
+    "source": "social_import",
+    "actor": "user",
+    "trust": "reported",
+    "source_ref": "people#月狂病",
+    "attr_relation": "同城同校互助单聊",
+    "attr_dynamics": "梯子、交账号、远程帮部署AI生图；两度删友又加回",
+    "attr_warmth": "close",
+    "attr_evidence": "[2026-10-22]“还是没帮上忙吗”"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_c_fasc",
+   "weight": 0.5,
+   "activation": 0.1,
+   "label": "declarative-semantic",
+   "graph_space": "semantic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_fact",
+    "social_kind": "chat_channel",
+    "text": "单聊·Fascinator（含AI独白段）",
+    "subtype": "单聊会话",
+    "aliases": [],
+    "source": "social_import",
+    "actor": "user",
+    "trust": "reported",
+    "source_ref": "people#Fascinator + events#2026-08~10",
+    "attr_relation": "2026-10新深聊、情感浓度最高",
+    "attr_dynamics": "互诉慢性孤独；'开门测试'后切换账号输出AI式独白（HORMONE_CHAIN_TEST）",
+    "attr_warmth": "close",
+    "attr_evidence": "[2026-10-29]“我也不知道问题出在哪”"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_c_tg",
+   "weight": 0.5,
+   "activation": 0.1,
+   "label": "declarative-semantic",
+   "graph_space": "semantic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_fact",
+    "social_kind": "chat_channel",
+    "text": "单聊·坨哥/tg（求带与军师）",
+    "subtype": "单聊会话",
+    "aliases": [],
+    "source": "social_import",
+    "actor": "user",
+    "trust": "reported",
+    "source_ref": "people#坨哥",
+    "attr_relation": "开黑求带兼恋爱军师通道",
+    "attr_dynamics": "2024-12因恋爱删用户、2026-10主动加回；后转为带AI自动回复的纪念账号",
+    "attr_warmth": "conflicted",
+    "attr_evidence": "[2024-12-12]“我刚被坨哥删了”"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_c_debu",
+   "weight": 0.5,
+   "activation": 0.1,
+   "label": "declarative-semantic",
+   "graph_space": "semantic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_fact",
+    "social_kind": "chat_channel",
+    "text": "单聊·でぶでぶでぶでぶ",
+    "subtype": "单聊会话",
+    "aliases": [],
+    "source": "social_import",
+    "actor": "user",
+    "trust": "reported",
+    "source_ref": "people#でぶでぶでぶでぶ",
+    "attr_relation": "高中时代唯一深聊",
+    "attr_dynamics": "对方安排互肝、给志愿建议；高考后断崖降温",
+    "attr_warmth": "close",
+    "attr_evidence": "[2024-12-19]“活到宇宙死…了解世界的本质”"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_c_media",
+   "weight": 0.5,
+   "activation": 0.1,
+   "label": "declarative-semantic",
+   "graph_space": "semantic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_fact",
+    "social_kind": "chat_channel",
+    "text": "单聊·(无名)(0)/(2010741172)等（两年单向媒体输出）",
+    "subtype": "单聊会话·零回应",
+    "aliases": [],
+    "source": "social_import",
+    "actor": "user",
+    "trust": "reported",
+    "source_ref": "events#2024-09~2026-10 + people#单向/僵尸联系人",
+    "attr_relation": "未备注账号的单向投喂通道",
+    "attr_dynamics": "两年每日发图，全导出仅1条文字；对方连昵称都未保存",
+    "attr_warmth": "distant",
+    "attr_evidence": "[2024-09~2026-10] 对(无名)(0)与(2010741172)每日发图，全导出仅1条文字"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_i_szj",
+   "weight": 0.5,
+   "activation": 0.1,
+   "label": "declarative-semantic",
+   "graph_space": "semantic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_fact",
+    "social_kind": "interest",
+    "text": "三角洲行动（粥/3/3）",
+    "subtype": "游戏",
+    "aliases": [
+     "三角洲",
+     "粥",
+     "3",
+     "3/3"
+    ],
+    "source": "social_import",
+    "actor": "user",
+    "trust": "reported",
+    "source_ref": "entities#游戏 + events#2025-11~12",
+    "attr_relation": "社交货币与情绪阀门；'3/3'象征'别人有搭子而我没有'",
+    "attr_dynamics": "亏2000万游戏币成'最后一根稻草'，真因'没稳定固排'而退",
+    "attr_warmth": "conflicted",
+    "attr_evidence": "[2025-11~12] 亏2000万游戏币'最后一根稻草'，真因'没稳定固排'",
+    "prior_knowledge": "《三角洲行动》(Delta Force)，腾讯 Team Jade 的免费射击游戏，含『危险行动』撤离摸金与大规模战场两种玩法。",
+    "prior_source": "claude_prior",
+    "prior_trust": "unverified"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_i_tarkov",
+   "weight": 0.5,
+   "activation": 0.1,
+   "label": "declarative-semantic",
+   "graph_space": "semantic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_fact",
+    "social_kind": "interest",
+    "text": "塔科夫",
+    "subtype": "游戏",
+    "aliases": [],
+    "source": "social_import",
+    "actor": "user",
+    "trust": "reported",
+    "source_ref": "entities#游戏",
+    "attr_relation": "社交货币与情绪阀门之一",
+    "attr_warmth": "neutral",
+    "attr_evidence": "[2024-09~2026-10] 与三角洲、TABG 等并列为游戏群中介项",
+    "prior_knowledge": "《逃离塔科夫》(Escape from Tarkov)，Battlestate Games 的硬核拟真撤离式射击， loot—撤离循环、损伤/弹药细化。",
+    "prior_source": "claude_prior",
+    "prior_trust": "unverified"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_i_tabg",
+   "weight": 0.5,
+   "activation": 0.1,
+   "label": "declarative-semantic",
+   "graph_space": "semantic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_fact",
+    "social_kind": "interest",
+    "text": "TABG",
+    "subtype": "游戏",
+    "aliases": [],
+    "source": "social_import",
+    "actor": "user",
+    "trust": "reported",
+    "source_ref": "entities#游戏",
+    "attr_relation": "社交货币与情绪阀门之一",
+    "attr_warmth": "neutral",
+    "attr_evidence": "[2024-09~2026-10] 与三角洲、塔科夫等并列为游戏群中介项",
+    "prior_knowledge": "『TABG』多指《PUBG: Battlegrounds》(PlayerUnknown's Battlegrounds)，KRAFTON 的战术竞技(『吃鸡』)开创作。",
+    "prior_source": "claude_prior",
+    "prior_trust": "unverified"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_i_mc",
+   "weight": 0.5,
+   "activation": 0.1,
+   "label": "declarative-semantic",
+   "graph_space": "semantic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_fact",
+    "social_kind": "interest",
+    "text": "Minecraft（机械动力包/自建服）",
+    "subtype": "游戏",
+    "aliases": [
+     "MC",
+     "机械动力",
+     "自建服"
+    ],
+    "source": "social_import",
+    "actor": "user",
+    "trust": "reported",
+    "source_ref": "events#2024-12~2026-10 + entities#游戏",
+    "attr_relation": "用户组局开服的载体，'以为能玩一辈子'到散伙",
+    "attr_dynamics": "开服→散伙；与Realprea共建",
+    "attr_warmth": "close",
+    "attr_evidence": "[2024-12~2026-10] MC自建服从开服到散伙'以为能玩一辈子'",
+    "prior_knowledge": "《Minecraft》沙盒建造；『机械动力』=Create 模组(齿轮/传送带自动化机械)；『自建服』=私人多人服务器。",
+    "prior_source": "claude_prior",
+    "prior_trust": "unverified"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_i_ark",
+   "weight": 0.5,
+   "activation": 0.1,
+   "label": "declarative-semantic",
+   "graph_space": "semantic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_fact",
+    "social_kind": "interest",
+    "text": "明日方舟",
+    "subtype": "游戏",
+    "aliases": [],
+    "source": "social_import",
+    "actor": "user",
+    "trust": "reported",
+    "source_ref": "entities#游戏 + people#玩伴泛交B",
+    "attr_relation": "'粥'指代歧义：ask 中'粥'同时被标注为三角洲与明日方舟",
+    "attr_dynamics": "[2026-10-11]“好像没怎么见你玩粥了”",
+    "attr_warmth": "neutral",
+    "attr_evidence": "[2026-10-11]“好像没怎么见你玩粥了”（'粥'归属存疑）",
+    "prior_knowledge": "《明日方舟》(Arknights)，鹰角网络的塔防+角色养成手游。",
+    "prior_source": "claude_prior",
+    "prior_trust": "unverified"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_i_yinyou",
+   "weight": 0.5,
+   "activation": 0.1,
+   "label": "declarative-semantic",
+   "graph_space": "semantic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_fact",
+    "social_kind": "interest",
+    "text": "音游（舞萌/中二）",
+    "subtype": "游戏",
+    "aliases": [
+     "舞萌",
+     "中二",
+     "maimai",
+     "音游"
+    ],
+    "source": "social_import",
+    "actor": "user",
+    "trust": "reported",
+    "source_ref": "people#yyw + entities#游戏",
+    "attr_relation": "早期由yyw全程带玩，后随决裂中断",
+    "attr_warmth": "conflicted",
+    "attr_evidence": "[2025-12-02] 被踢出群、QQ/Steam全删之前'早期全程带用户玩'",
+    "prior_knowledge": "『舞萌』=maimai DX(街机音乐游戏)，『中二』=CHUNITHM(中二节奏)，均为世华/SEGA 系街机音游。",
+    "prior_source": "claude_prior",
+    "prior_trust": "unverified"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_i_sts2",
+   "weight": 0.5,
+   "activation": 0.1,
+   "label": "declarative-semantic",
+   "graph_space": "semantic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_fact",
+    "social_kind": "interest",
+    "text": "杀戮尖塔2",
+    "subtype": "游戏",
+    "aliases": [],
+    "source": "social_import",
+    "actor": "user",
+    "trust": "reported",
+    "source_ref": "entities#游戏",
+    "attr_relation": "社交货币与情绪阀门之一",
+    "attr_warmth": "neutral",
+    "attr_evidence": "[2024-09~2026-10] 与MC、明日方舟等并列为游戏中介项",
+    "prior_knowledge": "《杀戮尖塔2》(Slay the Spire 2)，Mega Crit 的 Roguelike 卡牌构筑(DBG)续作。",
+    "prior_source": "claude_prior",
+    "prior_trust": "unverified"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_i_r18",
+   "weight": 0.5,
+   "activation": 0.1,
+   "label": "declarative-semantic",
+   "graph_space": "semantic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_fact",
+    "social_kind": "interest",
+    "text": "R18画师共享",
+    "subtype": "兴趣",
+    "aliases": [],
+    "source": "social_import",
+    "actor": "user",
+    "trust": "reported",
+    "source_ref": "people#Ln",
+    "attr_relation": "与Ln/机长长期单聊的实际维系物",
+    "attr_warmth": "close",
+    "attr_evidence": "[2026-06-10] “共享R18画师维系、代付代注册、互寄礼物”"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_i_jp",
+   "weight": 0.5,
+   "activation": 0.1,
+   "label": "declarative-semantic",
+   "graph_space": "semantic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_fact",
+    "social_kind": "interest",
+    "text": "日语/日语歌",
+    "subtype": "兴趣",
+    "aliases": [],
+    "source": "social_import",
+    "actor": "user",
+    "trust": "reported",
+    "source_ref": "people#「她」 + people#月狂病",
+    "attr_relation": "既是与「她」接近的由头，也是月狂病的外号来源（'日语哥'）",
+    "attr_warmth": "warm",
+    "attr_evidence": "[2025-09-05] 因日语歌与'她'互动；月狂病被称'日语哥'"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_i_juba",
+   "weight": 0.5,
+   "activation": 0.1,
+   "label": "declarative-semantic",
+   "graph_space": "semantic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_fact",
+    "social_kind": "interest",
+    "text": "剧本杀（360元一场）",
+    "subtype": "线下活动",
+    "aliases": [],
+    "source": "social_import",
+    "actor": "user",
+    "trust": "reported",
+    "source_ref": "events#2026-04~09",
+    "attr_relation": "补偿性体验：花360元到凌晨，为省钱街头露宿",
+    "attr_warmth": "conflicted",
+    "attr_evidence": "[2026-04~09] 360元剧本杀到凌晨、为省钱街头露宿",
+    "prior_knowledge": "『剧本杀』：中国线下多人角色扮演+推理破案游戏，按时长/本子计价(如『360 元一场』)。",
+    "prior_source": "claude_prior",
+    "prior_trust": "unverified"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_i_travel",
+   "weight": 0.5,
+   "activation": 0.1,
+   "label": "declarative-semantic",
+   "graph_space": "semantic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_fact",
+    "social_kind": "interest",
+    "text": "独自出行/打卡（阿勒泰、青旅沙发）",
+    "subtype": "线下活动",
+    "aliases": [],
+    "source": "social_import",
+    "actor": "user",
+    "trust": "reported",
+    "source_ref": "events#2025-06~10 + patterns#5",
+    "attr_relation": "因钱退出自驾组后改为独自打卡并全程群直播",
+    "attr_warmth": "conflicted",
+    "attr_evidence": "[2025-06~10] 因钱退出自驾组、独自阿勒泰全程群直播、睡青旅沙发",
+    "prior_knowledge": "阿勒泰=新疆阿勒泰地区(因 2024 剧集《我的阿勒泰》走红)；『青旅/沙发』=青年旅舍、Couchsurfing 借宿式穷游。",
+    "prior_source": "claude_prior",
+    "prior_trust": "unverified"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_i_meme",
+   "weight": 0.5,
+   "activation": 0.1,
+   "label": "declarative-semantic",
+   "graph_space": "semantic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_fact",
+    "social_kind": "interest",
+    "text": "梗与黄段子/深夜独白（情感出口）",
+    "subtype": "表达方式",
+    "aliases": [],
+    "source": "social_import",
+    "actor": "user",
+    "trust": "reported",
+    "source_ref": "people#用户 + patterns#3",
+    "attr_relation": "孤独、缺爱、想恋爱、贫穷只以此出口并当场否认反刺",
+    "attr_warmth": "conflicted",
+    "attr_evidence": "[2026-10-29]“就是没有天天有人惦记我”——情感只在梗与深夜独白"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_i_acad",
+   "weight": 0.5,
+   "activation": 0.1,
+   "label": "declarative-semantic",
+   "graph_space": "semantic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_fact",
+    "social_kind": "interest",
+    "text": "学术线（AGI/IEEE/arXiv/JETAI/408考研）",
+    "subtype": "憧憬通道",
+    "aliases": [
+     "AGI",
+     "IEEE",
+     "arXiv",
+     "JETAI",
+     "408",
+     "深圳大学"
+    ],
+    "source": "social_import",
+    "actor": "user",
+    "trust": "reported",
+    "source_ref": "events#2025-03~2026-10 + entities#学术线",
+    "attr_relation": "纵向憧憬：投IEEE'写着玩'、AGI邮件获唐杰回信、求arXiv背书、2026-10被JETAI退回",
+    "attr_warmth": "warm",
+    "attr_evidence": "[2025-05-05]“能收到您的回信让我非常激动”",
+    "prior_knowledge": "408=计算机专业考研联考科目代码(数据结构/计算机组成/操作系统/计算机网络)；arXiv=预印本平台；IEEE=电气电子工程师学会。",
+    "prior_source": "claude_prior",
+    "prior_trust": "unverified"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_i_aires",
+   "weight": 0.5,
+   "activation": 0.1,
+   "label": "declarative-semantic",
+   "graph_space": "semantic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_fact",
+    "social_kind": "interest",
+    "text": "AI与认知架构研究（Charon/HORMONE_CHAIN_TEST/自动回复）",
+    "subtype": "兴趣兼工程",
+    "aliases": [
+     "Charon",
+     "HORMONE_CHAIN_TEST",
+     "opencode",
+     "Gemini",
+     "AI生图"
+    ],
+    "source": "social_import",
+    "actor": "user",
+    "trust": "reported",
+    "source_ref": "patterns#3 + patterns#8 + events#2026-08~10 + entities#项目与AI",
+    "attr_relation": "既是研究方向，也是唯一可直接求助的对象；联结渴望被自我理论化与工程化",
+    "attr_warmth": "conflicted",
+    "attr_evidence": "[2026-08~10] '开门测试'后切换账号对Fascinator输AI独白、Charon 0.78主动阈值"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_i_solitude",
+   "weight": 0.5,
+   "activation": 0.1,
+   "label": "declarative-semantic",
+   "graph_space": "semantic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_fact",
+    "social_kind": "interest",
+    "text": "孤独/渴望被惦记（母题）",
+    "subtype": "行为母题",
+    "aliases": [
+     "没人和我玩",
+     "我只有你们这一个群",
+     "连同龄女生的手都没摸过",
+     "母胎solo18年"
+    ],
+    "source": "social_import",
+    "actor": "user",
+    "trust": "reported",
+    "source_ref": "events#2025-06~10 + people#用户",
+    "attr_relation": "贯穿两年的一级母题，只在深夜独白与梗中出现",
+    "attr_warmth": "conflicted",
+    "attr_evidence": "[2025-06~10]“没人和我玩”“我只有你们这一个群”“连同龄女生的手都没摸过”"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_i_gift",
+   "weight": 0.5,
+   "activation": 0.1,
+   "label": "declarative-semantic",
+   "graph_space": "semantic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_fact",
+    "social_kind": "interest",
+    "text": "礼物·令牌·代付代注册（高信任表达）",
+    "subtype": "互惠方式",
+    "aliases": [],
+    "source": "social_import",
+    "actor": "user",
+    "trust": "reported",
+    "source_ref": "patterns#1 + people#Ln + people#密友圈A",
+    "attr_relation": "唯一的高信任表达方式之一，全部经账号与游戏中介",
+    "attr_warmth": "close",
+    "attr_evidence": "[2026-06-10]“到时候送你个steam小礼物”"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_i_service",
+   "weight": 0.5,
+   "activation": 0.1,
+   "label": "declarative-semantic",
+   "graph_space": "semantic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_fact",
+    "social_kind": "interest",
+    "text": "代跑腿·代取快递·点餐·代肝代充·借号",
+    "subtype": "互惠方式",
+    "aliases": [],
+    "source": "social_import",
+    "actor": "user",
+    "trust": "reported",
+    "source_ref": "people#用户 + people#(无名)514306894 + patterns#1",
+    "attr_relation": "以跑腿垫钱换'被需要/在场'",
+    "attr_warmth": "neutral",
+    "attr_evidence": "[2025-10-20]“你的孜然牛肉好了”（代点餐式对等互服务）"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_e_steam",
+   "weight": 0.5,
+   "activation": 0.1,
+   "label": "declarative-semantic",
+   "graph_space": "semantic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_fact",
+    "social_kind": "entity",
+    "text": "Steam家庭库",
+    "subtype": "平台机制",
+    "aliases": [],
+    "source": "social_import",
+    "actor": "user",
+    "trust": "reported",
+    "source_ref": "entities#Steam家庭库 + events#2024-12~2026-10",
+    "attr_relation": "与永火共享的载体兼主要矛盾点，退出有年冷却",
+    "attr_dynamics": "广西网吧盗号失9年史；yyw决裂时Steam全删",
+    "attr_warmth": "conflicted",
+    "attr_evidence": "[2024-12~2026-10] 广西网吧盗号失9年史",
+    "prior_knowledge": "Steam 家庭库(Steam Families, 2024 取代旧家庭共享)：多人共享游戏库、同游戏有并发共享锁、跨区受限。",
+    "prior_source": "claude_prior",
+    "prior_trust": "unverified"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_e_tools",
+   "weight": 0.5,
+   "activation": 0.1,
+   "label": "declarative-semantic",
+   "graph_space": "semantic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_fact",
+    "social_kind": "entity",
+    "text": "梯子(一元机场等)/opencode/Gemini/PayPal/fanbox/UU远程/kook",
+    "subtype": "工具与支付",
+    "aliases": [],
+    "source": "social_import",
+    "actor": "user",
+    "trust": "reported",
+    "source_ref": "entities#工具与支付 + people#月狂病",
+    "attr_relation": "互助与亲密的实际渠道，也是'想要够不着'的现实障碍",
+    "attr_warmth": "neutral",
+    "attr_evidence": "[2026-10-22] 月狂病提供梯子、交账号、远程帮部署AI生图",
+    "prior_knowledge": "『梯子』=翻墙代理；opencode=开源终端 AI 编码助手；Gemini=Google 多模态大模型；PayPal=国际支付；FANBOX=PIXIV 旗下创作者订阅；UU远程=网易远程/加速；kook=游戏语音社区(原开黑啦)。",
+    "prior_source": "claude_prior",
+    "prior_trust": "unverified"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_e_school",
+   "weight": 0.5,
+   "activation": 0.1,
+   "label": "declarative-semantic",
+   "graph_space": "semantic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_fact",
+    "social_kind": "entity",
+    "text": "中石大（北京）克拉玛依校区",
+    "subtype": "机构·学籍锚点",
+    "aliases": [],
+    "source": "social_import",
+    "actor": "user",
+    "trust": "reported",
+    "source_ref": "entities#机构 + events#2025-03~2026-10",
+    "attr_relation": "学籍锚点：乐跑、到梦空间、教务处通报、宿舍公约",
+    "attr_warmth": "conflicted",
+    "attr_evidence": "[2025-03~2026-10] 水群吃'笔录+通报批评'",
+    "prior_knowledge": "中国石油大学(北京)克拉玛依校区：位于新疆克拉玛依的 211 高校分校区。",
+    "prior_source": "claude_prior",
+    "prior_trust": "unverified"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_e_proj",
+   "weight": 0.5,
+   "activation": 0.1,
+   "label": "declarative-semantic",
+   "graph_space": "semantic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_fact",
+    "social_kind": "entity",
+    "text": "Fascinator/Charon/HORMONE_CHAIN_TEST/爱露可bot（项目与AI）",
+    "subtype": "项目与AI",
+    "aliases": [],
+    "source": "social_import",
+    "actor": "user",
+    "trust": "reported",
+    "source_ref": "entities#项目与AI + people#Fascinator",
+    "attr_relation": "认知架构研究对象、拟人化'她'、疑自动化人格承载聊天",
+    "attr_warmth": "conflicted",
+    "attr_evidence": "[2026-10-29] Fascinator段用户侧含HORMONE_CHAIN_TEST式AI推理日志"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_e_memorial",
+   "weight": 0.5,
+   "activation": 0.1,
+   "label": "declarative-semantic",
+   "graph_space": "semantic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_fact",
+    "social_kind": "entity",
+    "text": "纪念账号-腼腆坨哥",
+    "subtype": "账号/事件",
+    "aliases": [],
+    "source": "social_import",
+    "actor": "user",
+    "trust": "reported",
+    "source_ref": "entities#账号/事件 + events#2025-11~12",
+    "attr_relation": "疑已故群成员，群员以改备注禁言玩梗维系记忆",
+    "attr_warmth": "conflicted",
+    "attr_evidence": "[2025-11~12] 坨哥账号转'纪念账号'带AI回复",
+    "prior_knowledge": "『纪念账号』：平台对已故用户账号的悼念状态(一般不可再登录、仅供追思)，非普通停用。",
+    "prior_source": "claude_prior",
+    "prior_trust": "unverified"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_e_econ",
+   "weight": 0.5,
+   "activation": 0.1,
+   "label": "declarative-semantic",
+   "graph_space": "semantic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_fact",
+    "social_kind": "entity",
+    "text": "低保/助学贷款11000·欠2万/父罚款2.7万/剩五块",
+    "subtype": "经济处境",
+    "aliases": [],
+    "source": "social_import",
+    "actor": "user",
+    "trust": "reported",
+    "source_ref": "entities#处境 + people#家人 + events#2026-01~06",
+    "attr_relation": "经济劣势硬约束，阻断一切线下出行",
+    "attr_warmth": "conflicted",
+    "attr_evidence": "[2026-06-11]“助学贷欠2万”"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_e_account",
+   "weight": 0.5,
+   "activation": 0.1,
+   "label": "declarative-semantic",
+   "graph_space": "semantic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_fact",
+    "social_kind": "entity",
+    "text": "多账号身份（2131203697/892755828/Theresru；群号同号者匿名）",
+    "subtype": "账号体系",
+    "aliases": [],
+    "source": "social_import",
+    "actor": "user",
+    "trust": "reported",
+    "source_ref": "people#用户 + people#(无名)514306894 + patterns#8",
+    "attr_relation": "身份口径多套且存疑：实名、学段、QQ号、称呼互相冲突",
+    "attr_warmth": "neutral",
+    "attr_evidence": "[2026-10-29] 组1'Theresru(2131203697)'与用户同号，疑另一账号未单列"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_ev_001",
+   "weight": 0.4,
+   "activation": 0.1,
+   "label": "declarative-episodic",
+   "graph_space": "episodic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_episode",
+    "actor": "user",
+    "source": "social_import",
+    "trust": "reported",
+    "text": "[2026-06-24]“hm集中了我在互联网上看到的所有恶意”——最在意又最怨的群核心。",
+    "event_time": "2026-06-24",
+    "rel_kind": "高频提及",
+    "source_ref": "people#hm"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_ev_002",
+   "weight": 0.4,
+   "activation": 0.1,
+   "label": "declarative-episodic",
+   "graph_space": "episodic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_episode",
+    "actor": "user",
+    "source": "social_import",
+    "trust": "reported",
+    "text": "[2026-06-10]“到时候送你个steam小礼物”——近一年半唯一长期单聊密友。",
+    "event_time": "2026-06-10",
+    "rel_kind": "单聊通道",
+    "source_ref": "people#Ln"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_ev_003",
+   "weight": 0.4,
+   "activation": 0.1,
+   "label": "declarative-episodic",
+   "graph_space": "episodic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_episode",
+    "actor": "user",
+    "source": "social_import",
+    "trust": "reported",
+    "text": "[2026-06-10] 该长期单聊的对象即 Ln/机长（2074727950）。",
+    "event_time": "2026-06-10",
+    "rel_kind": "单聊对象",
+    "source_ref": "people#Ln"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_ev_004",
+   "weight": 0.4,
+   "activation": 0.1,
+   "label": "declarative-episodic",
+   "graph_space": "episodic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_episode",
+    "actor": "user",
+    "source": "social_import",
+    "trust": "reported",
+    "text": "[2026-09-07]“你真的会找我玩吗,我怕你忘了”——最亲密又最令其不安的网友。",
+    "event_time": "2026-09-07",
+    "rel_kind": "情感依赖",
+    "source_ref": "people#YuL6215"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_ev_005",
+   "weight": 0.4,
+   "activation": 0.1,
+   "label": "declarative-episodic",
+   "graph_space": "episodic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_episode",
+    "actor": "user",
+    "source": "social_import",
+    "trust": "reported",
+    "text": "[2026-09-07] 刷屏求助与坦白家事都发生在与该账号的单聊里。",
+    "event_time": "2026-09-07",
+    "rel_kind": "单聊通道",
+    "source_ref": "people#YuL6215"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_ev_006",
+   "weight": 0.4,
+   "activation": 0.1,
+   "label": "declarative-episodic",
+   "graph_space": "episodic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_episode",
+    "actor": "user",
+    "source": "social_import",
+    "trust": "reported",
+    "text": "[2026-09-07] 该单聊对象为 YuL6215（3011965921，义父/老大）。",
+    "event_time": "2026-09-07",
+    "rel_kind": "单聊对象",
+    "source_ref": "people#YuL6215"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_ev_007",
+   "weight": 0.4,
+   "activation": 0.1,
+   "label": "declarative-episodic",
+   "graph_space": "episodic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_episode",
+    "actor": "user",
+    "source": "social_import",
+    "trust": "reported",
+    "text": "[2026-10-22]“还是没帮上忙吗”——最亲密网友、同城同校。",
+    "event_time": "2026-10-22",
+    "rel_kind": "情感依赖",
+    "source_ref": "people#月狂病"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_ev_008",
+   "weight": 0.4,
+   "activation": 0.1,
+   "label": "declarative-episodic",
+   "graph_space": "episodic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_episode",
+    "actor": "user",
+    "source": "social_import",
+    "trust": "reported",
+    "text": "[2026-10-22] 梯子、交账号、远程帮部署AI生图均在单聊中完成。",
+    "event_time": "2026-10-22",
+    "rel_kind": "单聊通道",
+    "source_ref": "people#月狂病"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_ev_009",
+   "weight": 0.4,
+   "activation": 0.1,
+   "label": "declarative-episodic",
+   "graph_space": "episodic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_episode",
+    "actor": "user",
+    "source": "social_import",
+    "trust": "reported",
+    "text": "[2026-10-22] 该单聊对象为月狂病（1158824415）。",
+    "event_time": "2026-10-22",
+    "rel_kind": "单聊对象",
+    "source_ref": "people#月狂病"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_ev_010",
+   "weight": 0.4,
+   "activation": 0.1,
+   "label": "declarative-episodic",
+   "graph_space": "episodic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_episode",
+    "actor": "user",
+    "source": "social_import",
+    "trust": "reported",
+    "text": "[2026-01-05]“都jb哥们”——高中起最铁男性好友，骂街式亲密、近两年对方更坚持发起。",
+    "event_time": "2026-01-05",
+    "rel_kind": "高频提及",
+    "source_ref": "people#刘子韬"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_ev_011",
+   "weight": 0.4,
+   "activation": 0.1,
+   "label": "declarative-episodic",
+   "graph_space": "episodic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_episode",
+    "actor": "user",
+    "source": "social_import",
+    "trust": "reported",
+    "text": "[2024-11-24]“没人喜欢我”/“我喜欢你”/“你不喜欢我”——互删互加从不真断。",
+    "event_time": "2024-11-24",
+    "rel_kind": "情感依赖",
+    "source_ref": "people#辉"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_ev_012",
+   "weight": 0.4,
+   "activation": 0.1,
+   "label": "declarative-episodic",
+   "graph_space": "episodic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_episode",
+    "actor": "user",
+    "source": "social_import",
+    "trust": "reported",
+    "text": "[2024-12-12]“我刚被坨哥删了”——对方因恋爱删用户。",
+    "event_time": "2024-12-12",
+    "rel_kind": "冲突",
+    "source_ref": "people#坨哥 + events#2024-12~2026-10"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_ev_013",
+   "weight": 0.4,
+   "activation": 0.1,
+   "label": "declarative-episodic",
+   "graph_space": "episodic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_episode",
+    "actor": "user",
+    "source": "social_import",
+    "trust": "reported",
+    "text": "[2024-12-12] 求带与'军师'式咨询经该单聊发生，后转为纪念账号。",
+    "event_time": "2024-12-12",
+    "rel_kind": "单聊通道",
+    "source_ref": "people#坨哥"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_ev_014",
+   "weight": 0.4,
+   "activation": 0.1,
+   "label": "declarative-episodic",
+   "graph_space": "episodic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_episode",
+    "actor": "user",
+    "source": "social_import",
+    "trust": "reported",
+    "text": "[2024-12-12] 该单聊对象为坨哥/tg（托格·鸡哥的坨吧）。",
+    "event_time": "2024-12-12",
+    "rel_kind": "单聊对象",
+    "source_ref": "people#坨哥"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_ev_015",
+   "weight": 0.4,
+   "activation": 0.1,
+   "label": "declarative-episodic",
+   "graph_space": "episodic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_episode",
+    "actor": "user",
+    "source": "social_import",
+    "trust": "reported",
+    "text": "[2025-12-02]“把我踹出去之后给我qqsteam全删了”——用户记账式未了。",
+    "event_time": "2025-12-02",
+    "rel_kind": "决裂",
+    "source_ref": "people#yyw"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_ev_016",
+   "weight": 0.4,
+   "activation": 0.1,
+   "label": "declarative-episodic",
+   "graph_space": "episodic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_episode",
+    "actor": "user",
+    "source": "social_import",
+    "trust": "reported",
+    "text": "[2024-12-19]“活到宇宙死…了解世界的本质”——高中时代唯一深聊、十年老网友。",
+    "event_time": "2024-12-19",
+    "rel_kind": "情感依赖",
+    "source_ref": "people#でぶでぶでぶでぶ"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_ev_017",
+   "weight": 0.4,
+   "activation": 0.1,
+   "label": "declarative-episodic",
+   "graph_space": "episodic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_episode",
+    "actor": "user",
+    "source": "social_import",
+    "trust": "reported",
+    "text": "[2024-12-19] 高中唯一深聊发生在该单聊中。",
+    "event_time": "2024-12-19",
+    "rel_kind": "单聊通道",
+    "source_ref": "people#でぶでぶでぶでぶ"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_ev_018",
+   "weight": 0.4,
+   "activation": 0.1,
+   "label": "declarative-episodic",
+   "graph_space": "episodic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_episode",
+    "actor": "user",
+    "source": "social_import",
+    "trust": "reported",
+    "text": "[2024-12-19] 该单聊对象为 でぶでぶでぶでぶ（545799196）。",
+    "event_time": "2024-12-19",
+    "rel_kind": "单聊对象",
+    "source_ref": "people#でぶでぶでぶでぶ"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_ev_019",
+   "weight": 0.4,
+   "activation": 0.1,
+   "label": "declarative-episodic",
+   "graph_space": "episodic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_episode",
+    "actor": "user",
+    "source": "social_import",
+    "trust": "reported",
+    "text": "[2025-11-29]“再尝试一下必要的人际交往”——互诉孤独的兴趣密友。",
+    "event_time": "2025-11-29",
+    "rel_kind": "情感依赖",
+    "source_ref": "people#Realprea"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_ev_020",
+   "weight": 0.4,
+   "activation": 0.1,
+   "label": "declarative-episodic",
+   "graph_space": "episodic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_episode",
+    "actor": "user",
+    "source": "social_import",
+    "trust": "reported",
+    "text": "[2026-10-29]“我也不知道问题出在哪”——2026-10新深聊、情感浓度最高。",
+    "event_time": "2026-10-29",
+    "rel_kind": "情感依赖",
+    "source_ref": "people#Fascinator"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_ev_021",
+   "weight": 0.4,
+   "activation": 0.1,
+   "label": "declarative-episodic",
+   "graph_space": "episodic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_episode",
+    "actor": "user",
+    "source": "social_import",
+    "trust": "reported",
+    "text": "[2026-10-29] 该单聊对象为 Fascinator（3823748518）。",
+    "event_time": "2026-10-29",
+    "rel_kind": "单聊对象",
+    "source_ref": "people#Fascinator"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_ev_022",
+   "weight": 0.4,
+   "activation": 0.1,
+   "label": "declarative-episodic",
+   "graph_space": "episodic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_episode",
+    "actor": "user",
+    "source": "social_import",
+    "trust": "reported",
+    "text": "[2025-09-05]“第一次有同龄女孩主动和我互动”——对方主动约游戏请奶茶，用户群内直播又否认。",
+    "event_time": "2025-09-05",
+    "rel_kind": "暧昧",
+    "source_ref": "people#「她」 + events#2025-09"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_ev_023",
+   "weight": 0.4,
+   "activation": 0.1,
+   "label": "declarative-episodic",
+   "graph_space": "episodic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_episode",
+    "actor": "user",
+    "source": "social_import",
+    "trust": "reported",
+    "text": "[2025-06-09]“为了不和我说话…买了个空调遥控器”——2025冷战断交宣言。",
+    "event_time": "2025-06-09",
+    "rel_kind": "冲突",
+    "source_ref": "people#室友群"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_ev_024",
+   "weight": 0.4,
+   "activation": 0.1,
+   "label": "declarative-episodic",
+   "graph_space": "episodic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_episode",
+    "actor": "user",
+    "source": "social_import",
+    "trust": "reported",
+    "text": "[2026-06-11]“助学贷欠2万”；父罚款2.7万且2026-10住院、姥姥病重。",
+    "event_time": "2026-06-11",
+    "rel_kind": "家庭约束",
+    "source_ref": "people#家人"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_ev_025",
+   "weight": 0.4,
+   "activation": 0.1,
+   "label": "declarative-episodic",
+   "graph_space": "episodic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_episode",
+    "actor": "user",
+    "source": "social_import",
+    "trust": "reported",
+    "text": "[2025-10-20]“你的孜然牛肉好了”——核心群最活跃、高中即识最铁旧友，用户逐字复读其措辞。",
+    "event_time": "2025-10-20",
+    "rel_kind": "高频提及",
+    "source_ref": "people#(无名)514306894"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_ev_026",
+   "weight": 0.4,
+   "activation": 0.1,
+   "label": "declarative-episodic",
+   "graph_space": "episodic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_episode",
+    "actor": "user",
+    "source": "social_import",
+    "trust": "reported",
+    "text": "[2026-02-17] dusk017“爱你”——多层开黑互借圈，互动最持续。",
+    "event_time": "2026-02-17",
+    "rel_kind": "高频提及",
+    "source_ref": "people#密友圈A"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_ev_027",
+   "weight": 0.4,
+   "activation": 0.1,
+   "label": "declarative-episodic",
+   "graph_space": "episodic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_episode",
+    "actor": "user",
+    "source": "social_import",
+    "trust": "reported",
+    "text": "[2026-10-11]“好像没怎么见你玩粥了”——约玩借号资源互换的弱连接。",
+    "event_time": "2026-10-11",
+    "rel_kind": "共同话题",
+    "source_ref": "people#玩伴泛交B"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_ev_028",
+   "weight": 0.4,
+   "activation": 0.1,
+   "label": "declarative-episodic",
+   "graph_space": "episodic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_episode",
+    "actor": "user",
+    "source": "social_import",
+    "trust": "reported",
+    "text": "[2026-10-11] 二次元大王察觉情绪陪玩，是同校互助线里最贴情感的一支。",
+    "event_time": "2026-10-11",
+    "rel_kind": "高频提及",
+    "source_ref": "people#玩伴泛交B"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_ev_029",
+   "weight": 0.4,
+   "activation": 0.1,
+   "label": "declarative-episodic",
+   "graph_space": "episodic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_episode",
+    "actor": "user",
+    "source": "social_import",
+    "trust": "reported",
+    "text": "[2025-05-05]“能收到您的回信让我非常激动”——纵向憧憬对象中仅唐杰回信。",
+    "event_time": "2025-05-05",
+    "rel_kind": "憧憬",
+    "source_ref": "people#学术权威"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_ev_030",
+   "weight": 0.4,
+   "activation": 0.1,
+   "label": "declarative-episodic",
+   "graph_space": "episodic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_episode",
+    "actor": "user",
+    "source": "social_import",
+    "trust": "reported",
+    "text": "[2025-09] 自陈与老王（OceanZuke）北海道大吵、半年不联系。",
+    "event_time": "2025-09-01",
+    "rel_kind": "决裂",
+    "source_ref": "events#2025-09 + patterns#4"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_ev_031",
+   "weight": 0.4,
+   "activation": 0.1,
+   "label": "declarative-episodic",
+   "graph_space": "episodic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_episode",
+    "actor": "user",
+    "source": "social_import",
+    "trust": "reported",
+    "text": "[2026-10-29]“就是没有天天有人惦记我”——情感只在梗与深夜独白。",
+    "event_time": "2026-10-29",
+    "rel_kind": "高频提及",
+    "source_ref": "people#用户"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_ev_032",
+   "weight": 0.4,
+   "activation": 0.1,
+   "label": "declarative-episodic",
+   "graph_space": "episodic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_episode",
+    "actor": "user",
+    "source": "social_import",
+    "trust": "reported",
+    "text": "[2026-10-11]“好像没怎么见你玩粥了”（ask 中'粥'标注为三角洲，亦可能指明日方舟）。",
+    "event_time": "2026-10-11",
+    "rel_kind": "共同话题",
+    "source_ref": "people#玩伴泛交B + entities#游戏"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_ev_033",
+   "weight": 0.4,
+   "activation": 0.1,
+   "label": "declarative-episodic",
+   "graph_space": "episodic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_episode",
+    "actor": "user",
+    "source": "social_import",
+    "trust": "reported",
+    "text": "[2026-10-11]“好像没怎么见你玩粥了”——'粥'归属存疑，故强度保守。",
+    "event_time": "2026-10-11",
+    "rel_kind": "共同话题",
+    "source_ref": "people#玩伴泛交B + entities#游戏"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_ev_034",
+   "weight": 0.4,
+   "activation": 0.1,
+   "label": "declarative-episodic",
+   "graph_space": "episodic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_episode",
+    "actor": "user",
+    "source": "social_import",
+    "trust": "reported",
+    "text": "[2025-11-29] 与用户互诉孤独、共建MC服务器。",
+    "event_time": "2025-11-29",
+    "rel_kind": "共同话题",
+    "source_ref": "people#Realprea"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_ev_035",
+   "weight": 0.4,
+   "activation": 0.1,
+   "label": "declarative-episodic",
+   "graph_space": "episodic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_episode",
+    "actor": "user",
+    "source": "social_import",
+    "trust": "reported",
+    "text": "[2025-12-02] 决裂前'早期全程带用户玩'音游（舞萌/中二）。",
+    "event_time": "2025-12-02",
+    "rel_kind": "共同话题",
+    "source_ref": "people#yyw + entities#游戏"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_ev_036",
+   "weight": 0.4,
+   "activation": 0.1,
+   "label": "declarative-episodic",
+   "graph_space": "episodic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_episode",
+    "actor": "user",
+    "source": "social_import",
+    "trust": "reported",
+    "text": "[2025-12-02] yyw 是该音游关系的发起与带玩者。",
+    "event_time": "2025-12-02",
+    "rel_kind": "共同话题",
+    "source_ref": "people#yyw"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_ev_037",
+   "weight": 0.4,
+   "activation": 0.1,
+   "label": "declarative-episodic",
+   "graph_space": "episodic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_episode",
+    "actor": "user",
+    "source": "social_import",
+    "trust": "reported",
+    "text": "[2026-06-10] 与Ln的长期单聊由'共享R18画师'维系。",
+    "event_time": "2026-06-10",
+    "rel_kind": "共同话题",
+    "source_ref": "people#Ln"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_ev_038",
+   "weight": 0.4,
+   "activation": 0.1,
+   "label": "declarative-episodic",
+   "graph_space": "episodic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_episode",
+    "actor": "user",
+    "source": "social_import",
+    "trust": "reported",
+    "text": "[2026-06-10] 共享画师、代付代注册构成该兴趣的实际内容。",
+    "event_time": "2026-06-10",
+    "rel_kind": "共同话题",
+    "source_ref": "people#Ln"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_ev_039",
+   "weight": 0.4,
+   "activation": 0.1,
+   "label": "declarative-episodic",
+   "graph_space": "episodic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_episode",
+    "actor": "user",
+    "source": "social_import",
+    "trust": "reported",
+    "text": "[2025-09-05] 因日语歌与'她'接近，图书馆尴尬、月底转淡。",
+    "event_time": "2025-09-05",
+    "rel_kind": "共同话题",
+    "source_ref": "people#「她」 + events#2025-09"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_ev_040",
+   "weight": 0.4,
+   "activation": 0.1,
+   "label": "declarative-episodic",
+   "graph_space": "episodic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_episode",
+    "actor": "user",
+    "source": "social_import",
+    "trust": "reported",
+    "text": "[2026-10-22] 被称'日语哥/ryg'，称呼与'红毛'混用存疑。",
+    "event_time": "2026-10-22",
+    "rel_kind": "共同话题",
+    "source_ref": "people#月狂病"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_ev_041",
+   "weight": 0.4,
+   "activation": 0.1,
+   "label": "declarative-episodic",
+   "graph_space": "episodic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_episode",
+    "actor": "user",
+    "source": "social_import",
+    "trust": "reported",
+    "text": "[2025-05-05] 唐杰回信是该学术通道唯一真实反馈。",
+    "event_time": "2025-05-05",
+    "rel_kind": "共同话题",
+    "source_ref": "people#学术权威"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_ev_042",
+   "weight": 0.4,
+   "activation": 0.1,
+   "label": "declarative-episodic",
+   "graph_space": "episodic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_episode",
+    "actor": "user",
+    "source": "social_import",
+    "trust": "reported",
+    "text": "[2026-10-29] Fascinator/Charon/HORMONE_CHAIN_TEST/爱露可bot 即该研究对象本身。",
+    "event_time": "2026-10-29",
+    "rel_kind": "共同话题",
+    "source_ref": "entities#项目与AI"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_ev_043",
+   "weight": 0.4,
+   "activation": 0.1,
+   "label": "declarative-episodic",
+   "graph_space": "episodic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_episode",
+    "actor": "user",
+    "source": "social_import",
+    "trust": "reported",
+    "text": "[2026-10-29] 该段用户侧含HORMONE_CHAIN_TEST式AI推理日志，疑自动化人格承载，归因需谨慎。",
+    "event_time": "2026-10-29",
+    "rel_kind": "身份中介",
+    "source_ref": "people#Fascinator + patterns#8"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_ev_044",
+   "weight": 0.4,
+   "activation": 0.1,
+   "label": "declarative-episodic",
+   "graph_space": "episodic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_episode",
+    "actor": "user",
+    "source": "social_import",
+    "trust": "reported",
+    "text": "[2026-06-10]“到时候送你个steam小礼物”——礼物令牌是唯一高信任表达。",
+    "event_time": "2026-06-10",
+    "rel_kind": "高频提及",
+    "source_ref": "patterns#1 + people#Ln"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_ev_045",
+   "weight": 0.4,
+   "activation": 0.1,
+   "label": "declarative-episodic",
+   "graph_space": "episodic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_episode",
+    "actor": "user",
+    "source": "social_import",
+    "trust": "reported",
+    "text": "[2026-06-10] 代付代注册、互寄礼物是该单聊的实质内容。",
+    "event_time": "2026-06-10",
+    "rel_kind": "共同话题",
+    "source_ref": "people#Ln"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_ev_046",
+   "weight": 0.4,
+   "activation": 0.1,
+   "label": "declarative-episodic",
+   "graph_space": "episodic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_episode",
+    "actor": "user",
+    "source": "social_import",
+    "trust": "reported",
+    "text": "[2025-10-20]“你的孜然牛肉好了”——代取快递买币、替点餐式对等互服务。",
+    "event_time": "2025-10-20",
+    "rel_kind": "共同话题",
+    "source_ref": "people#(无名)514306894"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_ev_047",
+   "weight": 0.4,
+   "activation": 0.1,
+   "label": "declarative-episodic",
+   "graph_space": "episodic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_episode",
+    "actor": "user",
+    "source": "social_import",
+    "trust": "reported",
+    "text": "[2026-10-29] 互诉慢性孤独，对方有'不想再来下一世'消极念头。",
+    "event_time": "2026-10-29",
+    "rel_kind": "共同话题",
+    "source_ref": "people#Fascinator"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_ev_048",
+   "weight": 0.4,
+   "activation": 0.1,
+   "label": "declarative-episodic",
+   "graph_space": "episodic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_episode",
+    "actor": "user",
+    "source": "social_import",
+    "trust": "reported",
+    "text": "[2025-11-29] 互诉孤独、共建MC服务器。",
+    "event_time": "2025-11-29",
+    "rel_kind": "共同话题",
+    "source_ref": "people#Realprea"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_ev_049",
+   "weight": 0.4,
+   "activation": 0.1,
+   "label": "declarative-episodic",
+   "graph_space": "episodic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_episode",
+    "actor": "user",
+    "source": "social_import",
+    "trust": "reported",
+    "text": "[2024-12-19]“活到宇宙死…了解世界的本质”——高中唯一深聊的主题底色。",
+    "event_time": "2024-12-19",
+    "rel_kind": "共同话题",
+    "source_ref": "people#でぶでぶでぶでぶ"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_ev_050",
+   "weight": 0.4,
+   "activation": 0.1,
+   "label": "declarative-episodic",
+   "graph_space": "episodic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_episode",
+    "actor": "user",
+    "source": "social_import",
+    "trust": "reported",
+    "text": "[2026-06-24] 其压包、刷屏、被'清算'管理员等事件都在该群发生。",
+    "event_time": "2026-06-24",
+    "rel_kind": "群成员",
+    "source_ref": "people#hm + people#辉"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_ev_051",
+   "weight": 0.4,
+   "activation": 0.1,
+   "label": "declarative-episodic",
+   "graph_space": "episodic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_episode",
+    "actor": "user",
+    "source": "social_import",
+    "trust": "reported",
+    "text": "[2025-10-20]「操什么？」为其最活跃的核心群之一。",
+    "event_time": "2025-10-20",
+    "rel_kind": "群成员",
+    "source_ref": "people#(无名)514306894"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_ev_052",
+   "weight": 0.4,
+   "activation": 0.1,
+   "label": "declarative-episodic",
+   "graph_space": "episodic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_episode",
+    "actor": "user",
+    "source": "social_import",
+    "trust": "reported",
+    "text": "[2025-10-20]“你的孜然牛肉好了”——该群最活跃、高中即识最铁旧友。",
+    "event_time": "2025-10-20",
+    "rel_kind": "群成员",
+    "source_ref": "people#(无名)514306894"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_ev_053",
+   "weight": 0.4,
+   "activation": 0.1,
+   "label": "declarative-episodic",
+   "graph_space": "episodic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_episode",
+    "actor": "user",
+    "source": "social_import",
+    "trust": "reported",
+    "text": "[2025-12-02]“把我踹出去之后给我qqsteam全删了”。",
+    "event_time": "2025-12-02",
+    "rel_kind": "决裂",
+    "source_ref": "people#yyw"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_ev_054",
+   "weight": 0.4,
+   "activation": 0.1,
+   "label": "declarative-episodic",
+   "graph_space": "episodic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_episode",
+    "actor": "user",
+    "source": "social_import",
+    "trust": "reported",
+    "text": "[2026-10-22] 亲密与互助实际经梯子、账号、UU远程、AI生图部署发生。",
+    "event_time": "2026-10-22",
+    "rel_kind": "工具中介",
+    "source_ref": "entities#工具与支付 + people#月狂病"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_ev_055",
+   "weight": 0.4,
+   "activation": 0.1,
+   "label": "declarative-episodic",
+   "graph_space": "episodic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_episode",
+    "actor": "user",
+    "source": "social_import",
+    "trust": "reported",
+    "text": "[2026-10-22] 提供梯子、交账号、远程帮部署AI生图。",
+    "event_time": "2026-10-22",
+    "rel_kind": "工具中介",
+    "source_ref": "people#月狂病"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  },
+  {
+   "id": "soc_ev_056",
+   "weight": 0.4,
+   "activation": 0.1,
+   "label": "declarative-episodic",
+   "graph_space": "episodic",
+   "confidence": 0.4,
+   "execution": null,
+   "extra_attrs": {
+    "type": "social_episode",
+    "actor": "user",
+    "source": "social_import",
+    "trust": "reported",
+    "text": "[2026-10-29] 同号账号Theresru与2131203697/892755828并存，实名与学段口径互相冲突。",
+    "event_time": "2026-10-29",
+    "rel_kind": "身份中介",
+    "source_ref": "people#用户 + patterns#8"
+   },
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31"
+  }
+ ],
+ "edges": [
+  {
+   "src": "soc_p_user",
+   "dst": "soc_p_hm",
+   "relation": "高频提及",
+   "weight": 1.0,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2026-06-24]“hm集中了我在互联网上看到的所有恶意”——最在意又最怨的群核心。",
+    "source_ref": "people#hm"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_ev_001",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_hm",
+   "dst": "soc_ev_001",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_p_hm",
+   "relation": "情感依赖",
+   "weight": 0.8,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2026-01~06] 两次家底和盘托出给hm；压包等其下班、求报销机票、托问日企。",
+    "source_ref": "people#hm + events#2026-01~06"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_p_hm",
+   "relation": "冲突",
+   "weight": 0.8,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2026-06-24前后] 怨其'恋爱单机'抛下众人，圈内又有人牵头建'无红毛新群'。",
+    "source_ref": "people#hm"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_c_ln",
+   "relation": "单聊通道",
+   "weight": 1.0,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2026-06-10]“到时候送你个steam小礼物”——近一年半唯一长期单聊密友。",
+    "source_ref": "people#Ln"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_ev_002",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_c_ln",
+   "dst": "soc_ev_002",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_c_ln",
+   "dst": "soc_p_ln",
+   "relation": "单聊对象",
+   "weight": 1.0,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": false,
+    "evidence": "[2026-06-10] 该长期单聊的对象即 Ln/机长（2074727950）。",
+    "source_ref": "people#Ln"
+   }
+  },
+  {
+   "src": "soc_c_ln",
+   "dst": "soc_ev_003",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_ln",
+   "dst": "soc_ev_003",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_p_yul",
+   "relation": "情感依赖",
+   "weight": 1.0,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2026-09-07]“你真的会找我玩吗,我怕你忘了”——最亲密又最令其不安的网友。",
+    "source_ref": "people#YuL6215"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_ev_004",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_yul",
+   "dst": "soc_ev_004",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_p_yul",
+   "relation": "求助对象",
+   "weight": 0.8,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2026-09-07前后] 用户向其刷屏求助、坦白网恋家事密码，对方虽常'忙着呢'但有求必应。",
+    "source_ref": "people#YuL6215"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_p_yul",
+   "relation": "冲突",
+   "weight": 0.8,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2026-08~10] YuL一句'你谁来着'两度真删好友后又重加。",
+    "source_ref": "people#YuL6215 + events#2026-08~10"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_c_yul",
+   "relation": "单聊通道",
+   "weight": 1.0,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2026-09-07] 刷屏求助与坦白家事都发生在与该账号的单聊里。",
+    "source_ref": "people#YuL6215"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_ev_005",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_c_yul",
+   "dst": "soc_ev_005",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_c_yul",
+   "dst": "soc_p_yul",
+   "relation": "单聊对象",
+   "weight": 1.0,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": false,
+    "evidence": "[2026-09-07] 该单聊对象为 YuL6215（3011965921，义父/老大）。",
+    "source_ref": "people#YuL6215"
+   }
+  },
+  {
+   "src": "soc_c_yul",
+   "dst": "soc_ev_006",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_yul",
+   "dst": "soc_ev_006",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_p_ykb",
+   "relation": "情感依赖",
+   "weight": 1.0,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2026-10-22]“还是没帮上忙吗”——最亲密网友、同城同校。",
+    "source_ref": "people#月狂病"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_ev_007",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_ykb",
+   "dst": "soc_ev_007",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_p_ykb",
+   "relation": "冲突",
+   "weight": 0.6000000000000001,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2026-10-22前] 互怼式相处且两度删友又加回。",
+    "source_ref": "people#月狂病"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_c_ykb",
+   "relation": "单聊通道",
+   "weight": 0.8,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2026-10-22] 梯子、交账号、远程帮部署AI生图均在单聊中完成。",
+    "source_ref": "people#月狂病"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_ev_008",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_c_ykb",
+   "dst": "soc_ev_008",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_c_ykb",
+   "dst": "soc_p_ykb",
+   "relation": "单聊对象",
+   "weight": 0.8,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": false,
+    "evidence": "[2026-10-22] 该单聊对象为月狂病（1158824415）。",
+    "source_ref": "people#月狂病"
+   }
+  },
+  {
+   "src": "soc_c_ykb",
+   "dst": "soc_ev_009",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_ykb",
+   "dst": "soc_ev_009",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_p_lzt",
+   "relation": "高频提及",
+   "weight": 1.0,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2026-01-05]“都jb哥们”——高中起最铁男性好友，骂街式亲密、近两年对方更坚持发起。",
+    "source_ref": "people#刘子韬"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_ev_010",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_lzt",
+   "dst": "soc_ev_010",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_p_hui",
+   "relation": "情感依赖",
+   "weight": 0.8,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2024-11-24]“没人喜欢我”/“我喜欢你”/“你不喜欢我”——互删互加从不真断。",
+    "source_ref": "people#辉"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_ev_011",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_hui",
+   "dst": "soc_ev_011",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_p_hui",
+   "relation": "冲突",
+   "weight": 0.6000000000000001,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2026-04~09前后] 辉夺权'清算'其群管理员身份。",
+    "source_ref": "people#辉"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_p_tg",
+   "relation": "求助对象",
+   "weight": 0.8,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2024-12-12前后] 开黑求带兼恋爱'军师'，2026-10对方主动加回。",
+    "source_ref": "people#坨哥"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_p_tg",
+   "relation": "冲突",
+   "weight": 0.8,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2024-12-12]“我刚被坨哥删了”——对方因恋爱删用户。",
+    "source_ref": "people#坨哥 + events#2024-12~2026-10"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_ev_012",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_tg",
+   "dst": "soc_ev_012",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_c_tg",
+   "relation": "单聊通道",
+   "weight": 0.6000000000000001,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2024-12-12] 求带与'军师'式咨询经该单聊发生，后转为纪念账号。",
+    "source_ref": "people#坨哥"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_ev_013",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_c_tg",
+   "dst": "soc_ev_013",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_c_tg",
+   "dst": "soc_p_tg",
+   "relation": "单聊对象",
+   "weight": 0.6000000000000001,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": false,
+    "evidence": "[2024-12-12] 该单聊对象为坨哥/tg（托格·鸡哥的坨吧）。",
+    "source_ref": "people#坨哥"
+   }
+  },
+  {
+   "src": "soc_c_tg",
+   "dst": "soc_ev_014",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_tg",
+   "dst": "soc_ev_014",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_p_yyw",
+   "relation": "决裂",
+   "weight": 1.0,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2025-12-02]“把我踹出去之后给我qqsteam全删了”——用户记账式未了。",
+    "source_ref": "people#yyw"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_ev_015",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_yyw",
+   "dst": "soc_ev_015",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_p_debu",
+   "relation": "情感依赖",
+   "weight": 0.8,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2024-12-19]“活到宇宙死…了解世界的本质”——高中时代唯一深聊、十年老网友。",
+    "source_ref": "people#でぶでぶでぶでぶ"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_ev_016",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_debu",
+   "dst": "soc_ev_016",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_p_debu",
+   "relation": "冲突",
+   "weight": 0.4,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2024-12-19后] 高考后断崖降温，属'游戏/学业停即关系降温'的典型。",
+    "source_ref": "people#でぶでぶでぶでぶ + patterns#1"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_c_debu",
+   "relation": "单聊通道",
+   "weight": 0.8,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2024-12-19] 高中唯一深聊发生在该单聊中。",
+    "source_ref": "people#でぶでぶでぶでぶ"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_ev_017",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_c_debu",
+   "dst": "soc_ev_017",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_c_debu",
+   "dst": "soc_p_debu",
+   "relation": "单聊对象",
+   "weight": 0.8,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": false,
+    "evidence": "[2024-12-19] 该单聊对象为 でぶでぶでぶでぶ（545799196）。",
+    "source_ref": "people#でぶでぶでぶでぶ"
+   }
+  },
+  {
+   "src": "soc_c_debu",
+   "dst": "soc_ev_018",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_debu",
+   "dst": "soc_ev_018",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_p_real",
+   "relation": "情感依赖",
+   "weight": 0.8,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2025-11-29]“再尝试一下必要的人际交往”——互诉孤独的兴趣密友。",
+    "source_ref": "people#Realprea"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_ev_019",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_real",
+   "dst": "soc_ev_019",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_p_fasc",
+   "relation": "情感依赖",
+   "weight": 1.0,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2026-10-29]“我也不知道问题出在哪”——2026-10新深聊、情感浓度最高。",
+    "source_ref": "people#Fascinator"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_ev_020",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_fasc",
+   "dst": "soc_ev_020",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_c_fasc",
+   "relation": "单聊通道",
+   "weight": 1.0,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2026-08~10] '开门测试'后切换账号对该对象输出AI式独白。",
+    "source_ref": "people#Fascinator + events#2026-08~10"
+   }
+  },
+  {
+   "src": "soc_c_fasc",
+   "dst": "soc_p_fasc",
+   "relation": "单聊对象",
+   "weight": 1.0,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": false,
+    "evidence": "[2026-10-29] 该单聊对象为 Fascinator（3823748518）。",
+    "source_ref": "people#Fascinator"
+   }
+  },
+  {
+   "src": "soc_c_fasc",
+   "dst": "soc_ev_021",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_fasc",
+   "dst": "soc_ev_021",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_p_she",
+   "relation": "暧昧",
+   "weight": 0.8,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2025-09-05]“第一次有同龄女孩主动和我互动”——对方主动约游戏请奶茶，用户群内直播又否认。",
+    "source_ref": "people#「她」 + events#2025-09"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_ev_022",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_she",
+   "dst": "soc_ev_022",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_p_roommates",
+   "relation": "冲突",
+   "weight": 0.8,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2025-06-09]“为了不和我说话…买了个空调遥控器”——2025冷战断交宣言。",
+    "source_ref": "people#室友群"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_ev_023",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_roommates",
+   "dst": "soc_ev_023",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_p_roommates",
+   "relation": "现实同住",
+   "weight": 0.6000000000000001,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2026] 冷战之后转为带饭陪护承诺，ask 注明按时间演变合并仍存冲突。",
+    "source_ref": "people#室友群"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_p_family",
+   "relation": "家庭约束",
+   "weight": 0.8,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2026-06-11]“助学贷欠2万”；父罚款2.7万且2026-10住院、姥姥病重。",
+    "source_ref": "people#家人"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_ev_024",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_family",
+   "dst": "soc_ev_024",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_p_family",
+   "relation": "冲突",
+   "weight": 0.6000000000000001,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2026-06-11前后] 家人安排工作城市施压。",
+    "source_ref": "people#家人"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_p_anon514",
+   "relation": "高频提及",
+   "weight": 1.0,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2025-10-20]“你的孜然牛肉好了”——核心群最活跃、高中即识最铁旧友，用户逐字复读其措辞。",
+    "source_ref": "people#(无名)514306894"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_ev_025",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_anon514",
+   "dst": "soc_ev_025",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_p_anon514",
+   "relation": "求助对象",
+   "weight": 0.6000000000000001,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2025-06~10] 宿舍冷战与孤独自白密集期的在场对话者之一。",
+    "source_ref": "events#2025-06~10"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_p_circleA",
+   "relation": "高频提及",
+   "weight": 0.8,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2026-02-17] dusk017“爱你”——多层开黑互借圈，互动最持续。",
+    "source_ref": "people#密友圈A"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_ev_026",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_circleA",
+   "dst": "soc_ev_026",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_p_circleA",
+   "relation": "求助对象",
+   "weight": 0.8,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2026-04~09] 不告而退被点破'群聊就是关系'后求拉回（古戈尔空气等）。",
+    "source_ref": "events#2026-04~09"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_p_circleB",
+   "relation": "共同话题",
+   "weight": 0.4,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2026-10-11]“好像没怎么见你玩粥了”——约玩借号资源互换的弱连接。",
+    "source_ref": "people#玩伴泛交B"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_ev_027",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_circleB",
+   "dst": "soc_ev_027",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_p_circleB",
+   "relation": "高频提及",
+   "weight": 0.4,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2026-10-11] 二次元大王察觉情绪陪玩，是同校互助线里最贴情感的一支。",
+    "source_ref": "people#玩伴泛交B"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_ev_028",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_circleB",
+   "dst": "soc_ev_028",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_p_circleB",
+   "relation": "冲突",
+   "weight": 0.4,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2026-10-11前后] tds面基后闹掰、emp失联。",
+    "source_ref": "people#玩伴泛交B"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_p_zombie",
+   "relation": "单向输出",
+   "weight": 0.4,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2024-09~2026-10] 未备注或添加即沉寂，好友数与真实连接严重失衡。",
+    "source_ref": "people#单向/僵尸联系人"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_c_media",
+   "relation": "单向输出",
+   "weight": 0.4,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2024-09~2026-10] 对(无名)(0)与(2010741172)每日发图，全导出仅1条文字。",
+    "source_ref": "events#2024-09~2026-10"
+   }
+  },
+  {
+   "src": "soc_c_media",
+   "dst": "soc_p_zombie",
+   "relation": "单聊对象",
+   "weight": 0.2,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": false,
+    "evidence": "[2024-09~2026-10] 该单聊对象连昵称都未保存；Redbeligt 自称'我是Hellucigen'。",
+    "source_ref": "people#单向/僵尸联系人 + events#2024-09~2026-10"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_p_scholar",
+   "relation": "憧憬",
+   "weight": 0.6000000000000001,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2025-05-05]“能收到您的回信让我非常激动”——纵向憧憬对象中仅唐杰回信。",
+    "source_ref": "people#学术权威"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_ev_029",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_scholar",
+   "dst": "soc_ev_029",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_p_laoWang",
+   "relation": "决裂",
+   "weight": 0.8,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2025-09] 自陈与老王（OceanZuke）北海道大吵、半年不联系。",
+    "source_ref": "events#2025-09 + patterns#4"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_ev_030",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_laoWang",
+   "dst": "soc_ev_030",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_i_solitude",
+   "relation": "高频提及",
+   "weight": 1.0,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2026-10-29]“就是没有天天有人惦记我”——情感只在梗与深夜独白。",
+    "source_ref": "people#用户"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_ev_031",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_i_solitude",
+   "dst": "soc_ev_031",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_i_meme",
+   "relation": "共同话题",
+   "weight": 1.0,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2024-09~2026-10] 孤独、缺爱、想恋爱、贫穷只以黄段子和深夜独白出口并当场否认反刺。",
+    "source_ref": "patterns#3"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_i_szj",
+   "relation": "共同话题",
+   "weight": 1.0,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2025-11~12] 亏2000万游戏币成'最后一根稻草'，真因'没稳定固排'而退。",
+    "source_ref": "events#2025-11~12 + entities#游戏"
+   }
+  },
+  {
+   "src": "soc_p_circleB",
+   "dst": "soc_i_szj",
+   "relation": "共同话题",
+   "weight": 0.6000000000000001,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": false,
+    "evidence": "[2026-10-11]“好像没怎么见你玩粥了”（ask 中'粥'标注为三角洲，亦可能指明日方舟）。",
+    "source_ref": "people#玩伴泛交B + entities#游戏"
+   }
+  },
+  {
+   "src": "soc_p_circleB",
+   "dst": "soc_ev_032",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_i_szj",
+   "dst": "soc_ev_032",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_circleA",
+   "dst": "soc_i_szj",
+   "relation": "共同话题",
+   "weight": 0.6000000000000001,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": false,
+    "evidence": "[2024-09~2026-10] '三角洲队'等同列于密友圈A的开黑互借名单。",
+    "source_ref": "people#密友圈A"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_i_ark",
+   "relation": "共同话题",
+   "weight": 0.4,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2026-10-11]“好像没怎么见你玩粥了”——'粥'归属存疑，故强度保守。",
+    "source_ref": "people#玩伴泛交B + entities#游戏"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_ev_033",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_i_ark",
+   "dst": "soc_ev_033",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_i_mc",
+   "relation": "共同话题",
+   "weight": 0.8,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2024-12~2026-10] 自建MC服从开服到散伙'以为能玩一辈子'。",
+    "source_ref": "events#2024-12~2026-10"
+   }
+  },
+  {
+   "src": "soc_p_real",
+   "dst": "soc_i_mc",
+   "relation": "共同话题",
+   "weight": 1.0,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": false,
+    "evidence": "[2025-11-29] 与用户互诉孤独、共建MC服务器。",
+    "source_ref": "people#Realprea"
+   }
+  },
+  {
+   "src": "soc_p_real",
+   "dst": "soc_ev_034",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_i_mc",
+   "dst": "soc_ev_034",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_i_tarkov",
+   "relation": "共同话题",
+   "weight": 0.4,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2024-09~2026-10] 塔科夫与三角洲并列为'社交货币与情绪阀门'。",
+    "source_ref": "entities#游戏"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_i_tabg",
+   "relation": "共同话题",
+   "weight": 0.4,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2024-09~2026-10] TABG 同列于游戏中介项名单。",
+    "source_ref": "entities#游戏"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_i_sts2",
+   "relation": "共同话题",
+   "weight": 0.4,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2024-09~2026-10] 杀戮尖塔2 同列于游戏中介项名单。",
+    "source_ref": "entities#游戏"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_i_yinyou",
+   "relation": "共同话题",
+   "weight": 0.8,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2025-12-02] 决裂前'早期全程带用户玩'音游（舞萌/中二）。",
+    "source_ref": "people#yyw + entities#游戏"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_ev_035",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_i_yinyou",
+   "dst": "soc_ev_035",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_yyw",
+   "dst": "soc_i_yinyou",
+   "relation": "共同话题",
+   "weight": 1.0,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": false,
+    "evidence": "[2025-12-02] yyw 是该音游关系的发起与带玩者。",
+    "source_ref": "people#yyw"
+   }
+  },
+  {
+   "src": "soc_p_yyw",
+   "dst": "soc_ev_036",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_i_yinyou",
+   "dst": "soc_ev_036",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_i_r18",
+   "relation": "共同话题",
+   "weight": 1.0,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2026-06-10] 与Ln的长期单聊由'共享R18画师'维系。",
+    "source_ref": "people#Ln"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_ev_037",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_i_r18",
+   "dst": "soc_ev_037",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_ln",
+   "dst": "soc_i_r18",
+   "relation": "共同话题",
+   "weight": 1.0,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": false,
+    "evidence": "[2026-06-10] 共享画师、代付代注册构成该兴趣的实际内容。",
+    "source_ref": "people#Ln"
+   }
+  },
+  {
+   "src": "soc_p_ln",
+   "dst": "soc_ev_038",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_i_r18",
+   "dst": "soc_ev_038",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_i_jp",
+   "relation": "共同话题",
+   "weight": 0.6000000000000001,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2025-09-05] 因日语歌与'她'接近，图书馆尴尬、月底转淡。",
+    "source_ref": "people#「她」 + events#2025-09"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_ev_039",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_i_jp",
+   "dst": "soc_ev_039",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_ykb",
+   "dst": "soc_i_jp",
+   "relation": "共同话题",
+   "weight": 0.4,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": false,
+    "evidence": "[2026-10-22] 被称'日语哥/ryg'，称呼与'红毛'混用存疑。",
+    "source_ref": "people#月狂病"
+   }
+  },
+  {
+   "src": "soc_p_ykb",
+   "dst": "soc_ev_040",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_i_jp",
+   "dst": "soc_ev_040",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_i_juba",
+   "relation": "共同话题",
+   "weight": 0.6000000000000001,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2026-04~09] 360元剧本杀到凌晨、为省钱街头露宿。",
+    "source_ref": "events#2026-04~09"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_i_travel",
+   "relation": "共同话题",
+   "weight": 0.6000000000000001,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2025-06~10] 独自阿勒泰全程群直播、睡青旅沙发。",
+    "source_ref": "events#2025-06~10"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_i_acad",
+   "relation": "高频提及",
+   "weight": 0.8,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2025-03~2026-10] 投IEEE'写着玩'、AGI邮件获唐杰回信、求arXiv背书、2026-10被JETAI退回未完整投稿。",
+    "source_ref": "events#2025-03~2026-10 + entities#学术线"
+   }
+  },
+  {
+   "src": "soc_p_scholar",
+   "dst": "soc_i_acad",
+   "relation": "共同话题",
+   "weight": 0.8,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": false,
+    "evidence": "[2025-05-05] 唐杰回信是该学术通道唯一真实反馈。",
+    "source_ref": "people#学术权威"
+   }
+  },
+  {
+   "src": "soc_p_scholar",
+   "dst": "soc_ev_041",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_i_acad",
+   "dst": "soc_ev_041",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_i_aires",
+   "relation": "求助对象",
+   "weight": 1.0,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2024-09~2026-10] 唯一直接求助对象是AI、bot和一两人。",
+    "source_ref": "patterns#3"
+   }
+  },
+  {
+   "src": "soc_e_proj",
+   "dst": "soc_i_aires",
+   "relation": "共同话题",
+   "weight": 1.0,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": false,
+    "evidence": "[2026-10-29] Fascinator/Charon/HORMONE_CHAIN_TEST/爱露可bot 即该研究对象本身。",
+    "source_ref": "entities#项目与AI"
+   }
+  },
+  {
+   "src": "soc_e_proj",
+   "dst": "soc_ev_042",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_i_aires",
+   "dst": "soc_ev_042",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_fasc",
+   "dst": "soc_e_proj",
+   "relation": "身份中介",
+   "weight": 0.6000000000000001,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2026-10-29] 该段用户侧含HORMONE_CHAIN_TEST式AI推理日志，疑自动化人格承载，归因需谨慎。",
+    "source_ref": "people#Fascinator + patterns#8"
+   }
+  },
+  {
+   "src": "soc_p_fasc",
+   "dst": "soc_ev_043",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_e_proj",
+   "dst": "soc_ev_043",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_i_gift",
+   "relation": "高频提及",
+   "weight": 1.0,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2026-06-10]“到时候送你个steam小礼物”——礼物令牌是唯一高信任表达。",
+    "source_ref": "patterns#1 + people#Ln"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_ev_044",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_i_gift",
+   "dst": "soc_ev_044",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_ln",
+   "dst": "soc_i_gift",
+   "relation": "共同话题",
+   "weight": 1.0,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": false,
+    "evidence": "[2026-06-10] 代付代注册、互寄礼物是该单聊的实质内容。",
+    "source_ref": "people#Ln"
+   }
+  },
+  {
+   "src": "soc_p_ln",
+   "dst": "soc_ev_045",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_i_gift",
+   "dst": "soc_ev_045",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_circleA",
+   "dst": "soc_i_gift",
+   "relation": "共同话题",
+   "weight": 0.6000000000000001,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": false,
+    "evidence": "[2026-02-17前后] 圈内互寄礼物令牌，部分对方更主动。",
+    "source_ref": "people#密友圈A"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_i_service",
+   "relation": "高频提及",
+   "weight": 1.0,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2024-09~2026-10] 以跑腿垫钱换'被需要/在场'，组局开服、刷屏@。",
+    "source_ref": "people#用户 + patterns#2"
+   }
+  },
+  {
+   "src": "soc_p_anon514",
+   "dst": "soc_i_service",
+   "relation": "共同话题",
+   "weight": 1.0,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": false,
+    "evidence": "[2025-10-20]“你的孜然牛肉好了”——代取快递买币、替点餐式对等互服务。",
+    "source_ref": "people#(无名)514306894"
+   }
+  },
+  {
+   "src": "soc_p_anon514",
+   "dst": "soc_ev_046",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_i_service",
+   "dst": "soc_ev_046",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_yul",
+   "dst": "soc_i_service",
+   "relation": "共同话题",
+   "weight": 0.6000000000000001,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": false,
+    "evidence": "[2026-09-07前] 虽常'忙着呢'但对用户求助有求必应。",
+    "source_ref": "people#YuL6215"
+   }
+  },
+  {
+   "src": "soc_p_debu",
+   "dst": "soc_i_service",
+   "relation": "共同话题",
+   "weight": 0.6000000000000001,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": false,
+    "evidence": "[2024-12-19前后] 对方安排互肝、给志愿建议。",
+    "source_ref": "people#でぶでぶでぶでぶ"
+   }
+  },
+  {
+   "src": "soc_p_fasc",
+   "dst": "soc_i_solitude",
+   "relation": "共同话题",
+   "weight": 1.0,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": false,
+    "evidence": "[2026-10-29] 互诉慢性孤独，对方有'不想再来下一世'消极念头。",
+    "source_ref": "people#Fascinator"
+   }
+  },
+  {
+   "src": "soc_p_fasc",
+   "dst": "soc_ev_047",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_i_solitude",
+   "dst": "soc_ev_047",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_real",
+   "dst": "soc_i_solitude",
+   "relation": "共同话题",
+   "weight": 0.8,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": false,
+    "evidence": "[2025-11-29] 互诉孤独、共建MC服务器。",
+    "source_ref": "people#Realprea"
+   }
+  },
+  {
+   "src": "soc_p_real",
+   "dst": "soc_ev_048",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_i_solitude",
+   "dst": "soc_ev_048",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_debu",
+   "dst": "soc_i_solitude",
+   "relation": "共同话题",
+   "weight": 0.6000000000000001,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": false,
+    "evidence": "[2024-12-19]“活到宇宙死…了解世界的本质”——高中唯一深聊的主题底色。",
+    "source_ref": "people#でぶでぶでぶでぶ"
+   }
+  },
+  {
+   "src": "soc_p_debu",
+   "dst": "soc_ev_049",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_i_solitude",
+   "dst": "soc_ev_049",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_hm",
+   "dst": "soc_g_966",
+   "relation": "建群",
+   "weight": 1.0,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2026-06-24前] hm 为 966812449 群主、圈内'最富'（深圳已工作）。",
+    "source_ref": "people#hm"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_g_966",
+   "relation": "群成员",
+   "weight": 1.0,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2026-06-24] 其压包、刷屏、被'清算'管理员等事件都在该群发生。",
+    "source_ref": "people#hm + people#辉"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_ev_050",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_g_966",
+   "dst": "soc_ev_050",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_g_966",
+   "relation": "情感依赖",
+   "weight": 1.0,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2025-06~10]“我只有你们这一个群”。",
+    "source_ref": "events#2025-06~10"
+   }
+  },
+  {
+   "src": "soc_p_hui",
+   "dst": "soc_g_966",
+   "relation": "群成员",
+   "weight": 0.6000000000000001,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2026-04~09前后] 长期群管理、后夺权'清算'用户管理员身份。",
+    "source_ref": "people#辉"
+   }
+  },
+  {
+   "src": "soc_p_circleA",
+   "dst": "soc_g_966",
+   "relation": "群成员",
+   "weight": 0.8,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2024-09~2026-10] 密友圈A为核心群内的多层开黑互借圈。",
+    "source_ref": "people#密友圈A"
+   }
+  },
+  {
+   "src": "soc_p_ykb",
+   "dst": "soc_g_966",
+   "relation": "群成员",
+   "weight": 0.6000000000000001,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2024-11/2025-08/2026-05] 三次生日冷清事件中被复述归因'不来群里说话'者。",
+    "source_ref": "events#三次生日"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_g_cao",
+   "relation": "群成员",
+   "weight": 1.0,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2025-10-20]「操什么？」为其最活跃的核心群之一。",
+    "source_ref": "people#(无名)514306894"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_ev_051",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_g_cao",
+   "dst": "soc_ev_051",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_anon514",
+   "dst": "soc_g_cao",
+   "relation": "群成员",
+   "weight": 1.0,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2025-10-20]“你的孜然牛肉好了”——该群最活跃、高中即识最铁旧友。",
+    "source_ref": "people#(无名)514306894"
+   }
+  },
+  {
+   "src": "soc_p_anon514",
+   "dst": "soc_ev_052",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_g_cao",
+   "dst": "soc_ev_052",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_g_mush",
+   "relation": "群成员",
+   "weight": 0.6000000000000001,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2026-09底] 被禁言移出蘑菇养殖场、需等对方拉回。",
+    "source_ref": "events#2026-04~09"
+   }
+  },
+  {
+   "src": "soc_p_hm",
+   "dst": "soc_g_nohm",
+   "relation": "建群",
+   "weight": 0.6000000000000001,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2026-06-24前后] 有人牵头建'无红毛新群'，圈子只收缩不扩。",
+    "source_ref": "people#hm + patterns#6"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_g_inc",
+   "relation": "群成员",
+   "weight": 1.0,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2024-09~2026-10] 自建备忘群 Hellucigen.Inc/The Institute 16个月950余条独白，致谢/道歉/检讨先写于此。",
+    "source_ref": "patterns#7 + entities#QQ群"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_e_memorial",
+   "relation": "高频提及",
+   "weight": 0.6000000000000001,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2024-12-12起持续] 被删两年后对方主动加回，其账号已转为带AI回复的'纪念账号'。",
+    "source_ref": "people#坨哥 + events#2025-11~12"
+   }
+  },
+  {
+   "src": "soc_p_tg",
+   "dst": "soc_e_memorial",
+   "relation": "身份中介",
+   "weight": 0.8,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2025-11~12] 坨哥一号转为带AI自动回复的'纪念账号-腼腆坨哥'。",
+    "source_ref": "people#坨哥 + events#2025-11~12"
+   }
+  },
+  {
+   "src": "soc_e_memorial",
+   "dst": "soc_g_966",
+   "relation": "记忆维系",
+   "weight": 0.6000000000000001,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2025-11~12] 群员以改备注、禁玩梗维系对该账号的记忆。",
+    "source_ref": "entities#账号/事件"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_e_steam",
+   "relation": "工具中介",
+   "weight": 1.0,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2024-12~2026-10] 广西网吧盗号失9年史；与永火共享家庭库、退出有年冷却。",
+    "source_ref": "events#2024-12~2026-10 + entities#Steam家庭库"
+   }
+  },
+  {
+   "src": "soc_p_yyw",
+   "dst": "soc_e_steam",
+   "relation": "决裂",
+   "weight": 0.8,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2025-12-02]“把我踹出去之后给我qqsteam全删了”。",
+    "source_ref": "people#yyw"
+   }
+  },
+  {
+   "src": "soc_p_yyw",
+   "dst": "soc_ev_053",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_e_steam",
+   "dst": "soc_ev_053",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_e_steam",
+   "dst": "soc_p_circleA",
+   "relation": "冲突",
+   "weight": 0.8,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2024-09~2026-10] 与永火（密友圈A成员）共享家庭库兼主要矛盾点。",
+    "source_ref": "entities#Steam家庭库 + people#密友圈A"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_e_tools",
+   "relation": "工具中介",
+   "weight": 0.8,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2026-10-22] 亲密与互助实际经梯子、账号、UU远程、AI生图部署发生。",
+    "source_ref": "entities#工具与支付 + people#月狂病"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_ev_054",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_e_tools",
+   "dst": "soc_ev_054",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_ykb",
+   "dst": "soc_e_tools",
+   "relation": "工具中介",
+   "weight": 0.8,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2026-10-22] 提供梯子、交账号、远程帮部署AI生图。",
+    "source_ref": "people#月狂病"
+   }
+  },
+  {
+   "src": "soc_p_ykb",
+   "dst": "soc_ev_055",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_e_tools",
+   "dst": "soc_ev_055",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_e_school",
+   "relation": "冲突",
+   "weight": 0.6000000000000001,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2025-03~2026-10]“这13人咋认识的，我说七个机器人”→笔录+通报批评。",
+    "source_ref": "events#2025-03~2026-10 + entities#机构"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_e_econ",
+   "relation": "经济约束",
+   "weight": 1.0,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2026-01~06] 低保、助学贷款11000、父罚款退三万、'下月话费交不起'、拒收20元转账。",
+    "source_ref": "events#2026-01~06 + people#家人"
+   }
+  },
+  {
+   "src": "soc_p_family",
+   "dst": "soc_e_econ",
+   "relation": "经济约束",
+   "weight": 1.0,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2026-06-11]“助学贷欠2万”；父罚款2.7万且2026-10住院、姥姥病重。",
+    "source_ref": "people#家人"
+   }
+  },
+  {
+   "src": "soc_e_econ",
+   "dst": "soc_i_travel",
+   "relation": "阻断",
+   "weight": 0.8,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2025-06~10] 因钱退出自驾组，线下见面、自驾、出国全缺席，变为补偿性独自打卡清单。",
+    "source_ref": "events#2025-06~10 + patterns#5"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_e_account",
+   "relation": "身份中介",
+   "weight": 0.6000000000000001,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2026-10-29] 同号账号Theresru与2131203697/892755828并存，实名与学段口径互相冲突。",
+    "source_ref": "people#用户 + patterns#8"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_ev_056",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_e_account",
+   "dst": "soc_ev_056",
+   "relation": "涉及",
+   "weight": 0.3,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported"
+   }
+  },
+  {
+   "src": "soc_p_user",
+   "dst": "soc_i_szj",
+   "relation": "情感依赖",
+   "weight": 0.6000000000000001,
+   "activation": 0.0,
+   "relation_category": "social_relation",
+   "created": "2026/10/29 21:32:31",
+   "last_access": "2026/10/29 21:32:31",
+   "extra_attrs": {
+    "source": "social_import",
+    "trust": "reported",
+    "directed": true,
+    "evidence": "[2024-09~2026-10]“3/3”象征'别人有搭子而我没有'，核心群随游戏在线率兴衰。",
+    "source_ref": "entities#游戏 + patterns#1"
+   }
+  }
+ ]
+}

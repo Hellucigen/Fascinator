@@ -58,6 +58,54 @@ def _resolve_embedding_device() -> str:
         return "cpu"
 
 
+def _emb_cfg(key, default):
+    """运行配置优先（app 对 config 模块就地合并覆盖层/热更新），
+    其次 DEFAULT_CONFIG，最后内置默认——模块不 import app，降级安全。"""
+    try:
+        import config as _c
+        try:
+            v = _c.get(key)                      # app 的 config 是就地合并 dict
+        except Exception:
+            v = getattr(_c, "DEFAULT_CONFIG", {}).get(key)
+        return default if v is None else v
+    except Exception:
+        return default
+
+
+# 参与 embedding 的**稳定描述性属性**判据（2026-10-28 卡顿根因之一）：
+# 旧版把 extra_attrs 全量编码进向量——status/last_change_ts/expressed_at_ts/
+# basis 这类机器字段既污染向量（向量语义被时间戳噪声稀释），又让"内容没变
+# 但节点被触摸过"的全局签名必变 → 每次启动都触发全量重建。
+# 现在按类型与命名约定过滤（通用机制，零节点名特判）：只有字符串值的、
+# 不在 volatile 名单、不以 _ts/_at 结尾、且不是纯数字/时间戳形态的属性
+# 才参与编码与签名。
+_VOLATILE_ATTR_KEYS = frozenset({
+    "status", "created", "updated", "last_access", "last_change_ts",
+    "confidence", "expressed_text", "expressed_at", "basis", "scene",
+    "truncation_retries", "hallucination_flag", "activation", "priority",
+    "retries", "attempts", "delivered", "seen", "target",
+})
+
+
+def _is_stable_descriptive(key, value) -> bool:
+    if not isinstance(value, str):
+        return False                 # 数字/布尔/列表/字典：易变且无语义增益
+    if key in _VOLATILE_ATTR_KEYS:
+        return False
+    if key.endswith("_ts") or key.endswith("_at"):
+        return False
+    s = value.strip()
+    if not (1 <= len(s) <= 160):
+        return False
+    if s.isdigit() or s.replace(".", "", 1).lstrip("-").isdigit():
+        return False                 # 纯数值形态
+    compact = (s[:19].replace("-", "").replace("/", "").replace(":", "")
+               .replace(" ", "").replace("T", ""))
+    if compact.isdigit():
+        return False                 # 时间戳形态
+    return True
+
+
 class EmbeddingProvider:
     """Embedding 模型封装，未来可替换"""
 
@@ -85,19 +133,73 @@ class EmbeddingProvider:
     def encode_single(self, text: str) -> np.ndarray:
         return self.encode([text])[0]
 
+    def encode_batched(self, texts, batch=None, yield_s=None, threads=None):
+        """大批量编码的分批+限流版（2026-10-28）。一次性 encode 数万条会
+        让 torch 吃满全部核心数分钟——正是"电脑时不时卡一下"的主发作。
+        分小批、批间主动让出 CPU、并把 torch 内部线程临时压到 threads
+        （默认可由 embedding_rebuild_threads 配置），前台始终有余核。"""
+        import time as _t
+        batch = int(batch if batch is not None
+                    else _emb_cfg("embedding_encode_batch", 256))
+        yield_s = (float(yield_s if yield_s is not None
+                         else _emb_cfg("embedding_batch_yield_s", 0.05)))
+        if threads is None:
+            threads = _emb_cfg("embedding_rebuild_threads", 2)
+        prev = None
+        try:
+            import torch
+            if threads:
+                prev = torch.get_num_threads()
+                torch.set_num_threads(max(1, int(threads)))
+        except Exception:
+            prev = None
+        try:
+            chunks = []
+            n = max(1, batch)
+            for i in range(0, len(texts), n):
+                chunks.append(self.encode(texts[i:i + n]))
+                if yield_s and i + n < len(texts):
+                    _t.sleep(yield_s)
+            if not chunks:
+                return np.zeros((0, self.dim), dtype=np.float32)
+            return (chunks[0] if len(chunks) == 1
+                    else np.vstack(chunks)).astype(np.float32)
+        finally:
+            if prev is not None:
+                try:
+                    import torch
+                    torch.set_num_threads(prev)
+                except Exception:
+                    pass
+
 
 class EmbeddingManager:
-    """节点 Embedding 索引管理器 (FAISS IndexFlatIP + L2 归一化)"""
+    """节点 Embedding 索引管理器。
+
+    2026-10-28 重写（"一开 FAS 电脑时不时卡一下"根因修复）：
+      ① FAISS 换 IndexIDMap2(IndexFlatIP)——支持按 id 真删与原地重加，
+         删除节点不再触发全量重建（旧 IndexFlatIP 不能摘向量，一删就重建
+         数万条，正是 burst 元凶）。
+      ② 编码全部走 encode_batched（分批+让核+线程帽），不再一次吃满全核。
+      ③ 启动改按**每节点内容签名**增量对齐，只编码真变化的节点；volatile
+         属性（status/时间戳/激活度…）不参与签名也不进向量，消除"每次启动
+         必然全量重建"。
+      ④ 缓存合并写盘（≥embedding_cache_min_interval_s 才落），不再每增一条
+         就重写 101MB。
+    """
 
     def __init__(self, provider: EmbeddingProvider = None, cache_dir: str = "data/faiss"):
         self.provider = provider or EmbeddingProvider()
         self.cache_dir = cache_dir
-        self.index = None
-        self.node_mapping: list[str] = []      # idx → node_id
-        self.attr_mapping: list[dict] = []      # idx → {node_id, attr_key, attr_value}
-        self._pending: list[str] = []          # 待增量索引的节点 id（图写入侧登记）
-        self._needs_rebuild = False            # 有节点被删除 → FAISS 无法摘向量，需全量重建
-        self._signature = ""                   # 索引对应的图谱内容签名（启动时比对）
+        self.index = None                       # IndexIDMap2(IndexFlatIP)
+        self.node_mapping: list = []            # 兼容字段：现仅作 id→node_id 派生视图
+        self._nid_by_id: dict = {}              # int64 faiss id → node_id
+        self._ids_by_nid: dict = {}             # node_id → [faiss id, ...]
+        self._next_id: int = 0                  # 单调递增 id 分配器
+        self._node_sig: dict = {}               # node_id → 内容签名（仅稳定属性）
+        self._pending: list[str] = []           # 待增量索引的节点 id（图写入侧登记）
+        self._dirty: bool = False               # 有未落盘变更
+        self._last_save: float = 0.0            # 上次写盘时刻（合并写盘用）
         self._lock = threading.RLock()
 
         os.makedirs(self.cache_dir, exist_ok=True)
@@ -139,13 +241,13 @@ class EmbeddingManager:
     # ── 索引构建 ──────────────────────────────────────────
 
     def build_index(self, graph):
-        """全量重建 FAISS 索引（节点 + 属性一起参与）
+        """全量重建 FAISS 索引（首建/损坏时用；日常对齐走 refresh 增量）。
 
-        编码很慢（数百节点可达数十秒），不能持有 emb 锁——否则图写入侧
-        mark_dirty 会跟着一起卡。这里先快照、再编码、最后原子换索引。
+        编码很慢（数万条），不能持有 emb 锁——先快照、再**分批限流编码**、
+        最后原子换索引（2026-10-28：旧版一次 encode 全量吃满 10 线程数分钟）。
         """
         texts = []
-        id_list = []
+        owners = []
 
         # 快照：持 kg 锁只做遍历取值，不动图
         kg_lock = getattr(graph, "_lock", None)
@@ -158,55 +260,81 @@ class EmbeddingManager:
                 kg_lock.release()
 
         for node in nodes_snapshot:
-            t, i = self._node_texts(node)
+            try:
+                t, _i = self._node_texts(node)
+            except Exception:
+                continue
             texts.extend(t)
-            id_list.extend(i)
+            owners.extend([str(getattr(node, "id", node))] * len(t))
 
         if not texts:
-            logger.warning("[Embedding] 图谱为空，跳过索引构建")
+            logger.warning("[Embedding] 图谱为空（或无可编码文本），跳过索引构建")
+            with self._lock:
+                self._new_index_locked()
+                self._nid_by_id, self._ids_by_nid, self._node_sig = {}, {}, {}
+                self._next_id = 0
             return
 
-        vectors = self.provider.encode(texts)
+        vectors = self.provider.encode_batched(texts)
 
         import faiss
-        new_index = faiss.IndexFlatIP(self.provider.dim)
-        new_index.add(vectors.astype(np.float32))
+        new_index = faiss.IndexIDMap2(faiss.IndexFlatIP(self.provider.dim))
+        ids = np.arange(len(texts), dtype=np.int64)
+        new_index.add_with_ids(vectors.astype(np.float32), ids)
 
         with self._lock:
             self.index = new_index
-            self.node_mapping = id_list
+            self._nid_by_id = {int(i): nid for i, nid in zip(ids, owners)}
+            self._ids_by_nid = {}
+            for i, nid in zip(ids, owners):
+                self._ids_by_nid.setdefault(nid, []).append(int(i))
+            self._node_sig = {}
+            for node in nodes_snapshot:
+                try:
+                    self._node_sig[str(getattr(node, "id", node))
+                                   ] = self._node_content_sig(node)
+                except Exception:
+                    pass
+            self._next_id = int(len(texts))
             self._pending.clear()
-            self._needs_rebuild = False
-            self._signature = self._graph_signature(graph)
-            self._save_cache()
+            self._dirty = True
+            self._save_cache(force=True)
 
-        logger.info(f"[Embedding] 索引构建完成: {len(texts)} 条目, {len(set(id_list))} 唯一节点")
+        logger.info("[Embedding] 索引构建完成: %d 条目, %d 唯一节点",
+                    len(texts), len(self._ids_by_nid))
 
     # ── 搜索 ──────────────────────────────────────────────
 
     def search(self, query: str, top_k: int = 20, min_similarity: float = 0.4) -> list:
-        """搜索最相似的节点 (返回余弦相似度, 即 L2 归一化后内积)"""
-        if not self.index or not self.node_mapping:
+        """搜索最相似的节点 (返回余弦相似度, 即 L2 归一化后内积)。
+
+        IDMap2 检索返回的是**已删除节点会给出 -1 id**，须过滤；node_id 由
+        _nid_by_id 反查（不再是位置下标）。"""
+        if self.index is None or not self._nid_by_id:
             return []
 
         with self._lock:
+            if self.index is None or self.index.ntotal == 0:
+                return []
             vec = self.provider.encode_single(query).astype(np.float32).reshape(1, -1)
-            distances, indices = self.index.search(vec, min(top_k, len(self.node_mapping)))
+            n_probe = min(top_k * 3, self.index.ntotal)   # 多取些以补被删的坑
+            distances, ids = self.index.search(vec, n_probe)
 
             results = []
             seen = set()
-            for idx, dist in zip(indices[0], distances[0]):
-                if idx < 0 or idx >= len(self.node_mapping):
+            for _pos, (qid, dist) in enumerate(zip(ids[0], distances[0])):
+                if qid < 0:                                # 已删除向量的空位
                     continue
-                nid = self.node_mapping[idx]
+                nid = self._nid_by_id.get(int(qid))
+                if nid is None:
+                    continue
                 sim = float(dist)
-                if sim < min_similarity:
-                    continue
-                if nid in seen:
+                if sim < min_similarity or nid in seen:
                     continue
                 seen.add(nid)
                 results.append({"node_id": nid, "similarity": round(sim, 4)})
-
+                if len(results) >= top_k:
+                    break
             return results
 
     def search_debug(self, query: str, top_k: int = 10) -> dict:
@@ -219,13 +347,18 @@ class EmbeddingManager:
             "top_similarity": raw[0]["similarity"] if raw else 0.0,
         }
 
-    # ── 增量更新 ──────────────────────────────────────────
+    # ── 增量对齐 ──────────────────────────────────────────
 
-    @staticmethod
-    def _graph_signature(graph) -> str:
-        """索引内容签名 = 所有节点参与 embedding 的文本。变了就该重建。"""
-        import hashlib
-        h = hashlib.sha1()
+    def refresh(self, graph):
+        """启动/周期性对齐：以**每节点内容签名**做差异对齐，只重编码
+        真变化的部分（2026-10-28 根修）。
+
+        旧版拿"全图一条大签名"比对——任何节点时间戳一跳签名就变，加上
+        volatile 属性参与编码，启动几乎必然判定不一致 → 全量重建 4.9 万条
+        → 开机卡几分钟。现在：
+          新增节点 → 增量编码；文本变了 → 摘旧向量重加；图里没了 → remove_ids；
+          全部零变化 → 直接复用缓存。只有无索引/首建/漂移比例超阈才全量重建。
+        """
         kg_lock = getattr(graph, "_lock", None)
         if kg_lock is not None:
             kg_lock.acquire()
@@ -234,26 +367,53 @@ class EmbeddingManager:
         finally:
             if kg_lock is not None:
                 kg_lock.release()
-        for node in nodes_snapshot:
-            texts, _ids = EmbeddingManager._node_texts(node)
-            for t in texts:
-                h.update(t.encode("utf-8"))
-                h.update(b"\x1e")
-        return h.hexdigest()
 
-    def refresh(self, graph):
-        """启动时对齐索引与图谱：签名一致就复用，不一致（或首次）全量重建。"""
-        sig = self._graph_signature(graph)
+        fresh = {}
+        for n in nodes_snapshot:
+            try:
+                fresh[str(getattr(n, "id", n))] = (n, self._node_content_sig(n))
+            except Exception:
+                continue
+
         with self._lock:
-            stale = (self.index is None
-                     or not self.node_mapping
-                     or self._signature != sig)
-            idx_n = len(set(self.node_mapping)) if self.node_mapping else 0
-        if stale:
-            logger.info(f"[Embedding] 索引与图谱不一致 (图 {len(graph.nodes)} vs 索引 {idx_n}) → 全量重建")
+            if self.index is None:
+                first = True
+                changed, added, gone = [], [], []
+            else:
+                first = False
+                known = set(self._ids_by_nid)
+                cur = set(fresh)
+                gone = sorted(known - cur)
+                added = [fresh[nid][0] for nid in sorted(cur - known)]
+                changed = [fresh[nid][0] for nid in sorted(cur & known)
+                           if self._node_sig.get(nid) != fresh[nid][1]]
+                drift = len(added) + len(changed) + len(gone)
+                ratio = drift / max(1, len(known))
+                full = (self.index.ntotal == 0
+                        or ratio > float(_emb_cfg(
+                            "embedding_full_rebuild_ratio", 0.35)))
+        if first:
+            logger.info("[Embedding] 无索引（首建）→ 全量构建（分批限流）")
             self.build_index(graph)
             return True
-        logger.info(f"[Embedding] 索引命中缓存: {self.stats()}")
+        if full:
+            logger.info("[Embedding] 漂移过大（+新%d ~变%d -删%d / 索引%d，阈值%.0f%%）→ 全量重建",
+                        len(added), len(changed), len(gone),
+                        len(known), 100 * float(_emb_cfg(
+                            "embedding_full_rebuild_ratio", 0.35)))
+            self.build_index(graph)
+            return True
+        if gone or added or changed:
+            with self._lock:
+                for nid in gone:
+                    self._remove_nid_locked(nid)
+                self._dirty = True
+            done = self._sync_nodes(added + changed)
+            logger.info("[Embedding] 增量对齐: 摘除%d / 重做%d（新增%d 变更%d）"
+                        "，缓存直接复用", len(gone), done, len(added), len(changed))
+            self._save_cache()
+        else:
+            logger.info("[Embedding] 索引命中缓存（签名逐节点一致）: %s", self.stats())
         self.flush_pending(graph)
         return False
 
@@ -267,59 +427,44 @@ class EmbeddingManager:
             self._pending.append(str(node_id))
 
     def flush_pending(self, graph, limit: int = 400):
-        """把待索引节点增量编码进索引（启动时 + 持续认知循环周期性调用）。
+        """把待索引节点增量同步进索引（启动时 + 持续认知循环周期性调用）。
 
-        图谱是唯一真源：这里只从 graph 读节点、补进 FAISS，不改变图谱任何状态。
-        索引构建失败/模型缺失时静默跳过——召回退化，认知照常。
+        统一走 _sync_nodes（先摘后加）：节点文本改了也正确覆盖，不再像
+        旧版 append-only 攒陈旧幽灵向量。**没有"全量重建"分支了**——
+        IDMap2 删除是真删除。图谱是唯一真源；失败静默跳过，认知照常。
         """
         with self._lock:
-            need_rebuild = self._needs_rebuild
-            if need_rebuild:
-                self._needs_rebuild = False
             pending, self._pending = self._pending[:limit], self._pending[limit:]
-
-        if need_rebuild:
-            # 删除节点后 FAISS 无法摘向量 → 全量重建（图谱为真源）
-            logger.info("[Embedding] 检测到待重建标记 → 全量重建")
-            self.build_index(graph)
-            return len(graph.nodes)
-
-        todo, seen = [], set()
+        if not pending:
+            return 0
+        seen, todo, gone = set(), [], []
         for nid in pending:
             if nid in seen:
                 continue
             seen.add(nid)
             node = graph.nodes.get(nid)
-            if node is not None:
+            if node is None:
+                gone.append(str(nid))          # 图里已删 → 索引真删（remove_ids）
+            else:
                 todo.append(node)
-
-        if not todo:
-            return 0
-
-        try:
-            texts, ids = [], []
-            for node in todo:
-                t, i = self._node_texts(node)
-                texts.extend(t)
-                ids.extend(i)
-            if not texts:
-                return 0
-            vectors = self.provider.encode(texts)
+        removed = 0
+        if gone:
             with self._lock:
-                self.index.add(vectors.astype(np.float32))
-                self.node_mapping.extend(ids)
-            self._signature = self._graph_signature(graph)
-            self._save_cache()
-            logger.info(f"[Embedding] 增量同步: +{len(todo)} 节点 / {len(texts)} 条目 "
-                        f"(待索引剩余 {len(self._pending)})")
-            return len(todo)
-        except Exception as e:
-            logger.warning(f"[Embedding] 增量同步失败: {e}")
-            return 0
+                for g in gone:
+                    removed += self._remove_nid_locked(g)
+        done = self._sync_nodes(todo) if todo else 0
+        if done or removed:
+            self._save_cache()                 # 合并写盘（间隔未到只是标脏）
+            logger.info("[Embedding] 增量同步: 重做%d 摘除%d（待索引剩余 %d）",
+                        done, removed, len(self._pending))
+        return done + removed
 
     @staticmethod
     def _node_texts(node):
-        """节点 → (文本列表, 对应 node_id 列表)。节点文本 + 属性文本一并参与。"""
+        """节点 → (文本列表, 对应 node_id 列表)。
+
+        只有**稳定描述性**属性参与编码（见 _is_stable_descriptive）：
+        volatile 机器字段进向量既稀释语义又让内容签名永远对不上。"""
         nid = getattr(node, "id", str(node))
         texts = [EmbeddingManager._build_node_text(node)]
         ids = [nid]
@@ -327,117 +472,224 @@ class EmbeddingManager:
         for k, v in extra.items():
             if k in ("aliases", "description", "tags"):
                 continue
+            if not _is_stable_descriptive(k, v):
+                continue
             at = EmbeddingManager._build_attr_text(nid, k, v)
             if at.strip():
                 texts.append(at)
                 ids.append(nid)
         return texts, ids
 
-    def add_node(self, node):
-        """新增节点 → 增量更新索引（图写入侧调用，允许阻塞单次编码）"""
-        with self._lock:
-            if not self.index:
-                return
+    @staticmethod
+    def _node_content_sig(node) -> str:
+        """节点内容签名 = 其参与编码的全部文本之哈希。与 _node_texts 同源
+        ——文本没变=节点没变，触摸时间戳不算变（启动对齐只重编码真变化）。"""
+        import hashlib
+        h = hashlib.sha1()
+        for t in EmbeddingManager._node_texts(node)[0]:
+            h.update(str(t).encode("utf-8"))
+            h.update(b"\x1e")
+        return h.hexdigest()
+
+    # ── IDMap 原子（调用方须持 self._lock）──────────────────
+
+    def _remove_nid_locked(self, nid: str) -> int:
+        """按节点摘除其全部向量（IDMap2.remove_ids，无需重建）。"""
+        ids = self._ids_by_nid.pop(str(nid), None)
+        if not ids or self.index is None:
+            self._node_sig.pop(str(nid), None)
+            return 0
+        import numpy as _np
+        arr = _np.array(sorted(ids), dtype=_np.int64)
         try:
-            texts, ids = self._node_texts(node)
-            vectors = self.provider.encode(texts)
-            with self._lock:
-                self.index.add(vectors.astype(np.float32))
-                self.node_mapping.extend(ids)
-            self._save_cache()
-            logger.info(f"[Embedding] 新增节点: {getattr(node, 'id', '?')}")
+            self.index.remove_ids(arr)
+        except Exception as e:
+            logger.warning("[Embedding] remove_ids 失败（保留旧向量，"
+                           "注入侧存在性校验兜底）: %s", e)
+        for i in ids:
+            self._nid_by_id.pop(i, None)
+        self._node_sig.pop(str(nid), None)
+        return len(ids)
+
+    def _new_index_locked(self):
+        import faiss
+        self.index = faiss.IndexIDMap2(faiss.IndexFlatIP(self.provider.dim))
+
+    @staticmethod
+    def _texts_sig(texts) -> str:
+        import hashlib
+        h = hashlib.sha1()
+        for t in texts:
+            h.update(str(t).encode("utf-8"))
+            h.update(b"\x1e")
+        return h.hexdigest()
+
+    def _sync_nodes(self, nodes) -> int:
+        """给一组节点重做向量（先摘后加）。编码在**锁外**分批限流完成，
+        锁内只做 id 分配与 add_with_ids——search 永不被大批编码阻塞。"""
+        items = []
+        for n in nodes:
+            try:
+                texts, _ids = self._node_texts(n)
+            except Exception:
+                continue
+            if texts:
+                items.append((str(getattr(n, "id", n)), texts))
+        if not items:
+            return 0
+        all_texts = [t for _nid, ts in items for t in ts]
+        vecs = self.provider.encode_batched(all_texts)
+        import numpy as _np
+        with self._lock:
+            if self.index is None:
+                self._new_index_locked()
+            off = 0
+            for nid, ts in items:
+                self._remove_nid_locked(nid)
+                k = len(ts)
+                ids = list(range(self._next_id, self._next_id + k))
+                self._next_id += k
+                chunk = _np.ascontiguousarray(vecs[off:off + k], dtype=_np.float32)
+                self.index.add_with_ids(
+                    chunk, _np.array(ids, dtype=_np.int64))
+                off += k
+                self._ids_by_nid[nid] = ids
+                for i in ids:
+                    self._nid_by_id[i] = nid
+                self._node_sig[nid] = self._texts_sig(ts)
+            self._dirty = True
+        return len(items)
+
+    def add_node(self, node):
+        """节点写入索引（图写入侧调用）。同名节点再次调用=原地替换（先摘后加），
+        不再是旧版 append-only 的重复向量。"""
+        if self.index is None:
+            return                    # 未就绪：mark_dirty 已登记，flush 时补
+        try:
+            self._sync_nodes([node])
+            self._save_cache()        # 合并写盘（间隔未到只标脏）
+            logger.info(f"[Embedding] 同步节点: {getattr(node, 'id', '?')}")
         except Exception as e:
             logger.warning(f"[Embedding] add_node failed: {e}")
 
     def remove_node(self, node_id: str):
-        """删除节点 → 全量重建（FAISS 不支持直接删除）"""
+        """删除节点 → **真删除**（IndexIDMap2.remove_ids）。
+
+        2026-10-28 根修：旧版 FlatIP 摘不掉向量，只能"标记待重建"，
+        于是删节点这一常见操作周期性引爆全量重建（卡顿主源）。"""
         with self._lock:
-            if not self.node_mapping:
+            if self.index is None or str(node_id) not in self._ids_by_nid:
                 return
-            old_count = len(self.node_mapping)
-            # 过滤掉所有指向该 node_id 的映射
-            keep = [(i, m) for i, m in enumerate(self.node_mapping) if m != node_id]
-            if len(keep) == old_count:
-                return  # 没找到，无需重建
-            self.node_mapping = [m for _, m in keep]
-            # 从 index 重建（FAISS IndexFlatIP 不能删向量）
-            self._rebuild_index_from_mapping()
-
-    def _rebuild_index_from_mapping(self):
-        """从现有 node_mapping 重建 FAISS 索引（仅在有删除时调用）"""
-        import faiss
-        if not self.node_mapping:
-            self.index = faiss.IndexFlatIP(self.provider.dim)
+            removed = self._remove_nid_locked(str(node_id))
+        if removed:
             self._save_cache()
-            return
-
-        # 删除后重建需要 graph（文本不可从 id 回退）→ 标记待重建，
-        # 由 flush_pending 在下一个刷新点全量重建；期间旧索引继续可用（
-        # 已删节点可能被召回，由注入侧的存在性校验挡掉）。
-        self._needs_rebuild = True
-        logger.info("[Embedding] 标记待重建（删除节点后 FAISS 需全量重建）")
+            logger.info("[Embedding] 摘除节点: %s（%d 向量，无重建）",
+                        node_id, removed)
 
     # ── 缓存 ──────────────────────────────────────────────
+    # 合并写盘（2026-10-28）：faiss.index 已 100MB 级，旧版每增量/每删除都
+    # 全量重写一遍——本身也是周期性 IO burst。非 force 写受
+    # embedding_cache_min_interval_s 节流，脏位挂账由下一次写或 force 路径
+    # （build/refresh 收尾）带出；进程崩溃丢掉的只是最近增量（图谱为真源，
+    # 下次启动逐节点签名对齐自动补齐，可接受）。
 
-    def _save_cache(self):
+    def _save_cache(self, force: bool = False):
+        import time as _t
         if self.index is None:
             return
+        min_iv = float(_emb_cfg("embedding_cache_min_interval_s", 120))
+        if not force and self._last_save and _t.time() - self._last_save < min_iv:
+            return                      # 脏位仍在 _dirty，稍后合并落
         try:
             import faiss
-            idx_path = os.path.join(self.cache_dir, "faiss.index")
-            map_path = os.path.join(self.cache_dir, "node_mapping.json")
-
-            faiss.write_index(self.index, idx_path)
-            with open(map_path, "w", encoding="utf-8") as f:
-                json.dump(self.node_mapping, f, ensure_ascii=False)
-            with open(os.path.join(self.cache_dir, "index_meta.json"), "w",
-                      encoding="utf-8") as f:
-                json.dump({"signature": self._signature,
-                           "entries": len(self.node_mapping)}, f)
-
-            logger.info(f"[Embedding] 缓存已保存: {len(self.node_mapping)} 条目")
+            faiss.write_index(
+                self.index, os.path.join(self.cache_dir, "faiss.index"))
+            meta = {"version": 2,
+                    "next_id": self._next_id,
+                    "total": int(self.index.ntotal),
+                    "node2ids": {k: v for k, v in self._ids_by_nid.items()},
+                    "node_sig": self._node_sig}
+            tmp = os.path.join(self.cache_dir, "index_meta.json.tmp")
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(meta, f, ensure_ascii=False)
+            os.replace(tmp, os.path.join(self.cache_dir, "index_meta.json"))
+            self._last_save = _t.time()
+            self._dirty = False
+            logger.info("[Embedding] 缓存已保存: %d 向量 / %d 节点",
+                        int(self.index.ntotal), len(self._ids_by_nid))
         except Exception as e:
             logger.warning(f"[Embedding] 缓存保存失败: {e}")
 
     def _load_cache(self):
         idx_path = os.path.join(self.cache_dir, "faiss.index")
+        meta_path = os.path.join(self.cache_dir, "index_meta.json")
         map_path = os.path.join(self.cache_dir, "node_mapping.json")
 
-        if not os.path.exists(idx_path) or not os.path.exists(map_path):
-            logger.info("[Embedding] 无缓存，将全量构建")
+        if not os.path.exists(idx_path) or not os.path.exists(meta_path):
+            if os.path.exists(map_path):
+                # v1 旧缓存（FlatIP+位置映射）：IDMap 无法回收位置 id，
+                # 且旧向量里混着 volatile 属性噪声——不做半吊子迁移，
+                # 直接作废；启动 refresh 会走一次**限流**全量重建并升 v2。
+                logger.info("[Embedding] 检测到旧版(v1)索引缓存 → 作废，"
+                            "首启将分批限流重建（一次性升级）")
+            else:
+                logger.info("[Embedding] 无缓存，将全量构建")
             return
 
         try:
             import faiss
-            self.index = faiss.read_index(idx_path)
-            with open(map_path, "r", encoding="utf-8") as f:
-                self.node_mapping = json.load(f)
-
-            meta_path = os.path.join(self.cache_dir, "index_meta.json")
-            if os.path.exists(meta_path):
-                with open(meta_path, "r", encoding="utf-8") as f:
-                    self._signature = (json.load(f) or {}).get("signature", "")
-
-            logger.info(f"[Embedding] 缓存已加载: {len(self.node_mapping)} 条目")
+            with open(meta_path, "r", encoding="utf-8") as f:
+                meta = json.load(f) or {}
+            if int(meta.get("version", 0)) < 2:
+                logger.info("[Embedding] 索引缓存版本过旧(v%s) → 作废待重建",
+                            meta.get("version", 1))
+                return
+            idx = faiss.read_index(idx_path)
+            if not isinstance(idx, faiss.IndexIDMap2):
+                logger.info("[Embedding] 缓存索引类型非 IDMap2 → 作废待重建")
+                return
+            node2ids = {str(k): [int(i) for i in v]
+                        for k, v in (meta.get("node2ids") or {}).items()}
+            id2node = {}
+            for nid, ids in node2ids.items():
+                for i in ids:
+                    id2node[i] = nid
+            if len(id2node) != int(idx.ntotal):
+                logger.warning("[Embedding] 缓存元数据与索引向量数不一致(%d vs %d)"
+                               " → 作废待重建", len(id2node), int(idx.ntotal))
+                return
+            self.index = idx
+            self._ids_by_nid = node2ids
+            self._nid_by_id = id2node
+            self._node_sig = {str(k): str(v) for k, v in
+                              (meta.get("node_sig") or {}).items()}
+            self._next_id = int(meta.get("next_id") or 0)
+            logger.info("[Embedding] 缓存已加载: %d 向量 / %d 节点",
+                        len(id2node), len(node2ids))
         except Exception as e:
             logger.warning(f"[Embedding] 缓存加载失败: {e}")
             self.index = None
-            self.node_mapping = []
+            self._nid_by_id, self._ids_by_nid, self._node_sig = {}, {}, {}
+            self._next_id = 0
 
     # ── 状态 ──────────────────────────────────────────────
 
     def stats(self) -> dict:
-        return {
-            "total_entries": len(self.node_mapping),
-            "unique_nodes": len(set(self.node_mapping)),
-            "pending": len(self._pending),
-            "index_dim": self.provider.dim,
-            "model": self.provider.model_name,
-            "cached": self.index is not None and os.path.exists(os.path.join(self.cache_dir, "faiss.index")),
-        }
+        with self._lock:
+            total = int(self.index.ntotal) if self.index is not None else 0
+            return {
+                "total_entries": total,
+                "unique_nodes": len(self._ids_by_nid),
+                "pending": len(self._pending),
+                "index_dim": self.provider.dim,
+                "model": self.provider.model_name,
+                "cached": self.index is not None and os.path.exists(
+                    os.path.join(self.cache_dir, "faiss.index")),
+            }
 
     def ready(self) -> bool:
-        return self.index is not None and len(self.node_mapping) > 0
+        with self._lock:
+            return self.index is not None and len(self._ids_by_nid) > 0
 
 
 # ── 全局单例 ──────────────────────────────────────────────

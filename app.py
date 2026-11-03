@@ -378,10 +378,374 @@ def _charon_inbox_poller():
                     logger.warning("[Charon] 快照点亮失败：%r", _le)
 
 
+def _light_new_concepts(kg, engine, node_ids, act=0.4) -> list:
+    """P5.6 出生点亮：知识沉淀/命题提取新建的概念节点写激活+入前沿。
+    这些概念只有入边（承诺 CI=intention 类型不发射激活）或冷源——
+    不点亮则 act 恒 0，Branch 1.5 永远找不到候选，内生探索闭环断。
+    （承诺门 enrich 的概念创建内联同款；此处供三个沉淀点复用。）"""
+    lit = []
+    with kg._lock:
+        for nid in list(node_ids or [])[:4]:
+            n = kg.get_node(str(nid))
+            if n is not None:
+                n.activation = max(float(n.activation or 0), act)
+                lit.append(str(nid))
+    if lit and engine is not None:
+        try:
+            engine.mark_active(lit)
+        except Exception:                        # noqa: BLE001
+            pass
+    return lit
+
+
 def _self_search_once(_searched: set, remember=None) -> None:
     """自发检索的一轮（提前 return 而非 continue——外层循环统一负责休眠，
     任何路径都不能绕过它，否则空转烧 CPU）。
-    remember(key)：去重集跨重启持久化口（P0-4，由 explorer 线程注入）。"""
+    remember(key)：去重集跨重启持久化口（P0-4，由 explorer 线程注入）。
+
+    P4.1：open/working **承诺**优先于好奇种子——用户交代的事先还；
+    探索走同一 do_web_search/相关性闸/入图管线，结果节点打
+    for_commitment，交由 P3 承诺门转 ready → 既有生命周期交付。
+    动机分离：curiosity 的 (target, question) 去重键与承诺的
+    searched_key_for 形态不同，互不污染。"""
+    # ── 分支一：承诺驱动（先来先还）──
+    try:
+        import comm_state as _cs
+        _comm = []
+        with kg._lock:
+            for _n in kg.nodes.values():
+                _ea = _n.extra_attrs or {}
+                if _ea.get("kind") == "commitment"                         and _ea.get("cstate") in ("open", "working"):
+                    _comm.append((_n.id, dict(_ea)))
+        plan = _cs.commitment_search_plan(
+            _comm, {k for k in _searched if isinstance(k, str)
+                    and str(k).startswith("commit|")}, time.time())
+        if plan:
+            _cid, _q, _tkey = plan
+            # 缺口驱动补充搜索（P4.4）：working 承诺的 evidence/gaps
+            # 决定下一轮查询——不重复原查询
+            for _ncid, _nea in _comm:
+                if _ncid == _cid:
+                    _nq = _cs.next_investigation_query(_nea, time.time())
+                    if _nq:
+                        _q = _nq
+                        logger.info("[SelfSearch] 缺口驱动调整查询: %s", _q)
+                    break
+            _cn = kg.nodes.get(_cid)
+            _cea = (_cn.extra_attrs or {}) if _cn is not None else {}
+            # P5 断点修复（2026-11-01 实锤）：知识沉淀/命题提取块引用
+            # target_disp，但分支内从未赋值 → NameError 被块内
+            # except+debug 静默吞掉，P5/P5.5 在承诺分支上一直没跑过。
+            target_disp = str(_cea.get("target_disp") or _tkey)
+            # 真实开始执行（请求即将发出）→ 才进 working
+            _cea["cstate"] = "working"
+            _cea["last_attempt_ts"] = time.time()
+            _cea["attempts"] = int(_cea.get("attempts") or 0) + 1
+            _cea["last_query"] = _q
+            from actions.web_search import do_web_search
+            try:
+                results = do_web_search(_q, top_n=5)
+            except Exception as _wse:
+                # unavailable：服务异常≠没有资料——短退避重试，不计 attempts
+                _cea["result_status"] = "unavailable"
+                _cea["net_failures"] = int(_cea.get("net_failures") or 0) + 1
+                _cea["last_error"] = str(_wse)[:80]
+                _cea["retry_after"] = time.time() + 900
+                _nf = int(_cea.get("net_failures") or 0)
+                logger.info("[SelfSearch] 承诺「%s」搜索服务异常（%d 次）",
+                            _tkey, _nf)
+                if _nf >= 3:
+                    # 连续不可用 → 如实交代（不冒充"没有资料"）
+                    _cea["cstate"] = "ready"
+                    _rec_id = f"调查记录_{int(time.time() * 1000)}"
+                    with kg._lock:
+                        kg.add_node(Node(
+                            id=_rec_id, weight=0.5, label="procedural",
+                            extra_attrs={
+                                "type": "procedural",
+                                "text": _cs.survey_record_text(
+                                    str(_cea.get("target_disp") or _tkey),
+                                    _nf, "unavailable",
+                                    detail=str(_wse)[:40]),
+                                "for_commitment": _cid,
+                                "result_status": "unavailable",
+                            }))
+                    logger.info("[Commit] 服务异常交代: %s", _rec_id)
+                    _save()                       # P5.7：账目/交代节点落盘
+                return
+            plan_out = _cs.search_outcome_plan(
+                results, _q, int(_cea.get("attempts") or 0),
+                int(_cea.get("net_failures") or 0))
+            skey = _cs.searched_key_for(_tkey, _q)
+            _searched.add(skey)
+            if remember is not None:
+                remember(skey)
+            _cea["attempts"] = int(_cea.get("attempts") or 0) + 1
+            _cea["last_attempt_ts"] = time.time()
+            _cea["result_status"] = plan_out["status"]
+            _cea.setdefault("search_rounds", []).append(
+                {"query": _q, "ts": time.time(),
+                 "result_status": plan_out["status"],
+                 "relevant_n": plan_out["relevant_n"]})
+            if plan_out["status"] == "inconclusive":
+                logger.info("[SelfSearch] 承诺「%s」无相关结果（第 %d 次）",
+                            _tkey, _cea["attempts"])
+                if plan_out["go_ready"]:
+                    # exhausted：如实交代（不静默挂起）
+                    _cea["cstate"] = "ready"
+                    _cea["result_status"] = "exhausted"
+                    _rec_id = f"调查记录_{int(time.time() * 1000)}"
+                    with kg._lock:
+                        kg.add_node(Node(
+                            id=_rec_id, weight=0.5, label="procedural",
+                            extra_attrs={
+                                "type": "procedural",
+                                "text": plan_out["record_text"],
+                                "for_commitment": _cid,
+                                "result_status": "exhausted",
+                            }))
+                    logger.info("[Commit] 穷尽交代: %s", _rec_id)
+                _save()                           # P5.7：账目/交代节点落盘
+                return
+            # success/partial：相关网页即证据（partial=线索不足以定论，
+            # 表达材料里带 snippets，她会说明还不确定）
+            logger.info("[SelfSearch] 承诺探索「%s」命中 %d 条（%s，承诺:%s）",
+                        _q, plan_out["relevant_n"], plan_out["status"], _tkey)
+            with kg._lock:
+                _sr_id = f"搜索记录_{int(time.time() * 1000)}"
+                kg.add_node(Node(
+                    id=_sr_id, weight=0.5, label="procedural",
+                    extra_attrs={
+                        "query": _q, "self_initiated": True,
+                        "for_commitment": _cid,
+                        "result_status": plan_out["status"],
+                        "results": [
+                            {"title": r.get("title", "")[:60],
+                             "snippet": r.get("snippet", "")[:120],
+                             "url": r.get("url", "")[:200]}
+                            for r in results[:5]],
+                    }))
+            # ── 知识沉淀（P5）：自搜结果走既有整合管线 ──
+            # 搜索结果标题含实体/概念 → 构建简化 memory_draft →
+            # _auto_consolidate_curiosity_knowledge 创建概念节点和关于边
+            try:
+                _md_nodes, _md_edges = [], []
+                _seen_t = set()
+                for _r in results[:4]:
+                    _t = str(_r.get("title", "")).split(" - ")[0].split("_")[0].strip()
+                    _t = re.sub(r"[（(].*?[)）]", "", _t).strip()
+                    if len(_t) < 2 or _t in _seen_t or _t == target_disp:
+                        continue
+                    _seen_t.add(_t)
+                    # P5.7：text 贯通——Branch 1.5 候选要求 text 非空，
+                    # 且概念节点应携带接地内容（同 enrich 概念的形状）
+                    _md_nodes.append({"id": _t, "node_type": "概念",
+                                      "text": str(_r.get("snippet") or "")[:120]})
+                    _md_edges.append({"src": target_disp, "dst": _t,
+                                      "type": "关于"})
+                if _md_nodes:
+                    _md = {"nodes": _md_nodes, "edges": _md_edges,
+                           "assertion_type": "semantic"}
+                    _added = _auto_consolidate_curiosity_knowledge(
+                        kg, _md, None, f"调查{target_disp}",
+                        source="self_search", w_scale=0.7)
+                    if _added:
+                        logger.info("[SelfSearch] 知识沉淀: +%d节点 +%d边",
+                                    _added.get("nodes", 0),
+                                    _added.get("edges", 0))
+                        # P5.6 出生点亮：新建概念进前沿（内生探索候选）
+                        _litc = _light_new_concepts(
+                            kg, engine,
+                            [str(_n.get("id")) for _n in _md_nodes])
+                        if _litc:
+                            logger.info("[SelfSearch] 概念点亮: %s", _litc)
+            except Exception:                # noqa: BLE001
+                logger.debug("[SelfSearch] 知识沉淀跳过", exc_info=True)
+
+            # ── 命题级知识提取（P5.5）────────────────────────
+            # 搜索结果 snippets → extract_assertion_graph（LLM）→
+            # 结构化命题（主体-关系-客体）→ _auto_consolidate 写回图谱。
+            # 由 config flag 控制：commitment_evidence_extraction（默认关）。
+            # 每次承诺探索最多一次 LLM 调用（多条 snippet 合并提取）。
+            if config.get("commitment_evidence_extraction", False):
+                try:
+                    _snippets = "\n".join(
+                        f"- {r.get('title', '')}: {r.get('snippet', '')}"
+                        for r in results[:4])
+                    _qtext = str(_cea.get("question_text") or "")
+                    _extract_text = (f"关于「{target_disp}」的搜索结果：\n"
+                                     f"{_snippets}\n"
+                                     f"（用户想知道：{_qtext}）")
+                    _md2 = nlp.extract_assertion_graph(
+                        _extract_text,
+                        context_nodes=[str(target_disp)])
+                    if _md2 and (_md2.get("nodes") or _md2.get("edges")):
+                        _added2 = _auto_consolidate_curiosity_knowledge(
+                            kg, _md2, None, f"承诺调查{target_disp}",
+                            source="evidence_extraction", w_scale=0.7)
+                        if _added2:
+                            logger.info(
+                                "[SelfSearch] 命题提取: +%d节点 +%d边",
+                                _added2.get("nodes", 0),
+                                _added2.get("edges", 0))
+                            # P5.6 出生点亮：命题概念进前沿
+                            _litp = _light_new_concepts(
+                                kg, engine,
+                                [str(_n.get("id"))
+                                 for _n in (_md2.get("nodes") or [])])
+                            if _litp:
+                                logger.info("[SelfSearch] 命题概念点亮: %s",
+                                            _litp)
+                except Exception:            # noqa: BLE001
+                    logger.debug("[SelfSearch] 命题提取跳过", exc_info=True)
+            # P5.7 认知连续性：承诺探索轮写入了搜索记录/账目/知识概念——
+            # 空闲期没有其他保存触发点，不刷盘则硬杀/崩溃即丢（2026-11-01
+            # 01:01 甲烷概念组实证丢失）。30s 节流由 _save 自带。
+            _save()
+            # ready 由 _commitment_gate 认领（for_commitment 直达）；
+            # 回访走既有生命周期（CI 形成→表达→note_delivery 交付）。
+            return
+    except Exception as _cse:                        # noqa: BLE001
+        logger.warning("[SelfSearch] 承诺探索轮异常（回落好奇）：%r", _cse)
+
+    # ── 分支一点五：知识驱动的内生探索（P5.6）─────────────────────
+    # 不要求 active exploration question；由已有 semantic 概念节点中的
+    # 未探索概念驱动。CuriosityDrive ≥ 0.5 才触发；已搜目标不重复。
+    try:
+        import comm_state as _cs            # 裸 norm_key 修复（2026-11-01 实锤）
+        _cd = kg.nodes.get("CuriosityDrive")
+        _cd_act = float(_cd.activation or 0) if _cd is not None else 0
+        # P5.7 观测埋点：逐拍记录分支判据的真实状态（触发链路验收用）
+        _n_commit_keys = sum(
+            1 for _k in _searched
+            if isinstance(_k, str) and _k.startswith("commit|"))
+        logger.info("[B1.5] 拍检: cd=%.2f commit_keys=%d", _cd_act,
+                    _n_commit_keys)
+        if _cd_act >= 0.5 and not any(
+                isinstance(_k, str) and _k.startswith("commit|")
+                for _k in _searched) or _cd_act >= 0.8:
+            # 找最近的、未被搜索过的知识概念节点（P5.8：源集合与
+            # [Continuity] 三源对齐——knowledge_exploration 接力出生的概念
+            # 也必须可做候选，否则内生探索只能走一步）
+            _ksearched = {str(k).strip().lower() for k in _searched
+                          if isinstance(k, str) and not k.startswith("commit|")}
+            _cand = []
+            with kg._lock:
+                for _n in kg.nodes.values():
+                    _ea = _n.extra_attrs or {}
+                    if str(_ea.get("source") or "") not in (
+                            "self_search", "knowledge_exploration",
+                            "evidence_extraction"):
+                        continue
+                    if not str(_ea.get("text") or ""):
+                        continue
+                    _nk = _cs.norm_key(str(_n.id))
+                    # 去重键两端必须同一归一化（2026-11-01 17:43-18:02 实锤）：
+                    # 注册端写 "knowledge|"+norm_key(id)（norm 只留字母数字），
+                    # 筛选端曾比较裸 id.lower()——带标点/空格的长标题 id 永不
+                    # 相等 ⇒ 同一概念 9 连发。前缀补上仍不够，形态要对齐。
+                    if _nk in _ksearched or ("knowledge|" + _nk) in _ksearched:
+                        continue
+                    if _n.activation is not None and float(
+                            _n.activation or 0) > 0.05:
+                        _cand.append((_n, float(_n.activation or 0)))
+            # P5.7 观测埋点：候选池状态（筛选后）
+            if _cand:
+                logger.info("[B1.5] 候选=%d 最高=%s(act=%.3f)",
+                            len(_cand), _cand[0][0].id, _cand[0][1])
+            else:
+                logger.info("[B1.5] 候选=0（无合格知识概念："
+                            "act≤0.05 / 无 text / 已搜过）")
+            if _cand:
+                _cand.sort(key=lambda x: -x[1])
+                _tgt = _cand[0][0]
+                # 探索词优先用概念名（节点 id=清洗后标题），不用 snippet——
+                # 概念的 text 是来源摘要，搜它等于搜一句新闻导语
+                _q = str(_tgt.id)
+                _q = re.sub(r"[【】《》「」（）：：？?]+", " ", _q).strip()[:40]
+                if len(_cs.norm_key(_q)) >= 2:
+                    logger.info("[SelfSearch] 内生探索: %s (act=%.2f, "
+                                "CD=%.2f)", _tgt.id, _cand[0][1], _cd_act)
+                    from actions.web_search import do_web_search
+                    results = do_web_search(_q, top_n=5)
+                    def _rel(r):
+                        blob = (r.get("title", "") + r.get("snippet", ""))
+                        ql = _q.lower()
+                        return ql[:2] in blob.lower()
+                    results = [r for r in results if _rel(r)]
+                    skey = "knowledge|" + _cs.norm_key(_tgt.id)
+                    _searched.add(skey)
+                    if remember is not None:
+                        remember(skey)
+                    if results:
+                        with kg._lock:
+                            _sr_id = f"搜索记录_{int(time.time() * 1000)}"
+                            kg.add_node(Node(
+                                id=_sr_id, weight=0.5, label="procedural",
+                                extra_attrs={
+                                    "query": _q, "self_initiated": True,
+                                    "knowledge_driven": True,
+                                    "source_concept": _tgt.id,
+                                    "results": [
+                                        {"title": r.get("title", "")[:60],
+                                         "snippet": r.get("snippet", "")[:120],
+                                         "url": r.get("url", "")[:200]}
+                                        for r in results[:5]],
+                                }))
+                        # 知识沉淀（P5：与承诺分支同一管线）
+                        try:
+                            _md_nodes, _md_edges = [], []
+                            _seen_t = set()
+                            for _r in results[:4]:
+                                _t = str(_r.get("title", "")).split(
+                                    " - ")[0].split("_")[0].strip()
+                                if len(_t) < 2 or _t in _seen_t:
+                                    continue
+                                _seen_t.add(_t)
+                                # P5.7：text 贯通（同承诺分支）
+                                _md_nodes.append({"id": _t,
+                                                  "node_type": "概念",
+                                                  "text": str(
+                                                      _r.get("snippet")
+                                                      or "")[:120]})
+                            if _md_nodes:
+                                # 层3方案b：源概念→新概念 的「关于」边——
+                                # 接力出生的概念不再孤立，随源概念
+                                # （已挂调查记录）的复热获得扩散入路
+                                _md = {"nodes": _md_nodes,
+                                       "edges": [{"src": _tgt.id,
+                                                  "dst": _n["id"],
+                                                  "type": "关于"}
+                                                 for _n in _md_nodes],
+                                       "assertion_type": "semantic"}
+                                _auto_consolidate_curiosity_knowledge(
+                                    kg, _md, None,
+                                    f"内生探索{str(_tgt.id)[:20]}",
+                                    source="knowledge_exploration",
+                                    w_scale=0.7)
+                                # P5.6 出生点亮：内生探索的新概念继续接力
+                                _light_new_concepts(
+                                    kg, engine,
+                                    [str(_n.get("id"))
+                                     for _n in _md_nodes])
+                        except Exception:        # noqa: BLE001
+                            logger.debug("[SelfSearch] 内生知识沉淀跳过",
+                                         exc_info=True)
+                        # 分享一条
+                        top = results[0]
+                        _charon_deliver(
+                            f"之前查「{_q[:20]}」的时候发现了一些有意思的"
+                            f"东西——{top.get('title', '')[:40]}。"
+                            f"{top.get('snippet', '')[:60]}",
+                            origin="proactive",
+                            refs={"exit": "knowledge_exploration"})
+                        # P5.7 认知连续性：内生探索的记录/概念/接力点亮落盘
+                        _save()
+                        return
+    except Exception as _kde:                    # noqa: BLE001
+        logger.debug("[SelfSearch] 内生探索跳过: %r", _kde)
+
+    # ── 分支二：好奇驱动（原有行为，逐字未动）──
     st = curiosity_engine.get_curiosity_state(kg)
     if not st.get("active") or not st.get("question"):
         return
@@ -476,6 +840,10 @@ def _curiosity_web_explorer():
         for _pair in _json.load(open(_ss_path, encoding="utf-8")):
             if isinstance(_pair, (list, tuple)) and len(_pair) == 2:
                 _searched.add((_pair[0], _pair[1]))
+            elif isinstance(_pair, str):
+                # P5.7：commit|/knowledge| 等字符串键也是去重成员——
+                # 旧加载器只认二元组，字符串键重启即丢（重复探索）
+                _searched.add(_pair)
     except (OSError, ValueError):
         pass                   # 无文件/坏文件 → 空集（不阻断线程）
 
@@ -485,7 +853,8 @@ def _curiosity_web_explorer():
             os.makedirs(os.path.dirname(_ss_path), exist_ok=True)
             _tmp = _ss_path + ".tmp"
             with open(_tmp, "w", encoding="utf-8") as f:
-                _json.dump([list(p) for p in _items], f, ensure_ascii=False)
+                _json.dump([list(p) if isinstance(p, tuple) else p
+                            for p in _items], f, ensure_ascii=False)
             os.replace(_tmp, _ss_path)
         except OSError as _pe:
             logger.warning("[SelfSearch] 去重集落盘失败：%r", _pe)
@@ -871,6 +1240,46 @@ try:
         logger.info("[启动] 残留激活 %d 个已入前沿，交由衰减接管", len(_stale))
 except Exception as _se:                             # noqa: BLE001
     logger.warning("[启动] 残留激活入前沿失败： %r", _se)
+
+# ── P5.7 认知连续性：重启后知识概念的 recency 恢复 ──────────────
+# 激活虽随快照持久化，但"创建于上一进程末尾、尚未点亮/尚未刷盘"的
+# 知识概念会以冷态躺在图里——刚学到的东西不该因为进程重启就从心上
+# 消失（2026-11-01 实锤：水豚概念组创建于 02:06，重启后 act=0，
+# 内生探索链因此断在候选筛选）。一次性、有界、有日志：
+#   只碰 source∈知识三源、created 在 6h 内、act<0.05 的概念；
+#   恢复到 0.4（recency），之后交给正常衰减/扩散动力学；
+#   knowledge| 去重集跨重启持久化，重复重启不会重复探索。
+try:
+    import time as _clt
+    _CL_WINDOW = 6 * 3600.0
+    _cl_lit = []
+    with kg._lock:
+        for _n in kg.nodes.values():
+            _ea = _n.extra_attrs or {}
+            if str(_ea.get("source") or "") not in (
+                    "self_search", "evidence_extraction",
+                    "knowledge_exploration"):
+                continue
+            if float(_n.activation or 0) >= 0.05:
+                continue
+            _crt = str(_ea.get("created") or "")
+            # created 形如 "2026/11/01 02:06:54"——解析失败的一律跳过
+            # （保守：不点亮来历不明的节点）
+            try:
+                _ct = _clt.mktime(_clt.strptime(_crt, "%Y/%m/%d %H:%M:%S"))
+            except (ValueError, TypeError):
+                continue
+            if _clt.time() - _ct > _CL_WINDOW:
+                continue
+            _n.activation = max(float(_n.activation or 0), 0.4)
+            _cl_lit.append(_n.id)
+            if len(_cl_lit) >= 8:
+                break
+    if _cl_lit:
+        engine.mark_active(_cl_lit)
+        logger.info("[Continuity] 重启连续性: 点亮近期知识概念 %s", _cl_lit)
+except Exception as _cle:
+    logger.warning("[Continuity] recency 恢复跳过: %r", _cle)
 
 # ── Self Model Phase 1: 持续性主体模型 ──
 self_updater = SelfMemoryUpdater(kg, config)
@@ -1272,7 +1681,10 @@ else:
 from continuous_cognition import ContinuousCognition
 cc = ContinuousCognition(kg, engine, cog_language, buffer, config,
                          chat_log=get_chat_log(), channels=charon_channels)
-cc._save_fn = lambda: _save(force=True)
+cc._save_fn = lambda: globals().get("_save") is not None and _save(force=True)
+# 被动回合共用同一套经历/归因判据（P5.13）：主动可以整条弃权，回答只能
+# 逐句摘除无据句。注入式而非 import——认知核不依赖语言层，测试不注入即不启用。
+nlp.grounding_filter = cc.strip_ungrounded_sentences
 cc.start()
 
 # Charon 工作区感知轮询（daemon；壳不在时静默空转）
@@ -1511,7 +1923,7 @@ reflection_engine = ReflectionEngine(kg, cog_language, config, episodic_buffer=b
                                      disposition_store=disposition_store)
 cc.reflection = reflection_engine  # 离线反思自问（论文 §3.3 反思性自问）
 ensure_bucket_nodes(kg)  # 时间感知：时段节点+睡眠常识幂等播种
-llm_budget = BudgetManager(profile="balanced")  # LLM 全局预算（平衡档）
+llm_budget = BudgetManager(profile="full_cognition")  # LLM 全局预算（平衡档）
 cc.llm_budget = llm_budget
 
 # ── 认知调节：锁 / 状态检测器 / 触发器 ──────────────────────────
@@ -1912,6 +2324,12 @@ from experience import ExperienceTimeline, CausalLearner, EVENT_ACTION, EVENT_OB
     EVENT_SELF_STATE, EVENT_COGNITIVE, make_event
 
 timeline = ExperienceTimeline(path="data/experience_timeline.json", config=config)
+# 时间轴接线（2026-10-30 拆仓回归修复）：拆仓时 cc 的这条线被丢掉——
+# cc.timeline 一直是 None → _life_events 永远空账 → 主动表达的事实账本
+# 永远显示"没有任何活动被记录"，她因此失去"什么时间发生了什么"的时间锚。
+# 数据本身完好（1722 条事件）。timeline 在此行才创建，故接线只能放这里；
+# cc.start() 已在前文启动，CC 每拍惰性读取，晚几秒接线无损。
+cc.timeline = timeline
 causal_learner = CausalLearner(timeline, config=config, kg=kg, engine=engine)
 autonomy.timeline = timeline
 autonomy.causal = causal_learner
@@ -1922,6 +2340,16 @@ cc.timeline = timeline
 cc.ledger_path = os.path.join(
     os.environ.get("FAS_LIVING_DATA_DIR") or "data",
     "living_ledger.json")   # 台账标题级并流（2026-10-19）
+# 经历/归因硬校验的事实补全（P5.13 2026-11-02）：行动执行台账与活动运行态
+# 是她"我做过X"唯一的落盘凭据（浏览去重会跳过入图 → 图谱里查不到她今天
+# 看过什么）。与 ledger_path 同一注入原则：路径由装配层给，认知核不猜部署
+# 布局，测试不注入即整段跳过。
+cc.action_history_path = os.path.join(
+    os.environ.get("FAS_LIVING_DATA_DIR") or "data",
+    "action_history.jsonl")
+cc.activities_state_path = os.path.join(
+    os.environ.get("FAS_LIVING_DATA_DIR") or "data",
+    "activities_state.json")
 # 时间感知重构（2026-09-20）：世界时钟是持续状态——CC 分钟级写入图谱
 # （时段/昼夜地板激活 + 迁移事件入统一时间轴），与用户是否提到时间无关。
 cc.timeline = timeline
@@ -3022,6 +3450,14 @@ def _auto_consolidate_curiosity_knowledge(
             logger.info(f"[CuriosityAuto] 名称归并: '{nid}' → '{_merged}'")
         nid = _merged
         if nid in kg.nodes:
+            # 重复观察到同一概念=跨情景证据（2026-10-30）：轻推置信度并
+            # touch，不重复建节点；不做无证据的权重跃升。
+            _n0 = kg.nodes[nid]
+            try:
+                _n0.confidence = min(0.95, float(_n0.confidence or 0.5) + 0.05)
+                _n0.touch()
+            except Exception:
+                pass
             continue
         label = str(n.get("node_type", "概念"))
         kg_label, kg_space = _node_label_space(label, default_label)
@@ -3031,6 +3467,12 @@ def _auto_consolidate_curiosity_knowledge(
             label=kg_label, graph_space=kg_space,
             confidence=round(0.75 * w_scale, 2),
             extra_attrs={"source": source,
+                         # P5.7：出生时间戳——连续性/recency 机制按它识别
+                         # 知识年龄；缺失则重启恢复与观察全数失效
+                         "created": now_str(),
+                         # P5.7：text 贯通——沉淀概念携带接地内容
+                         **({"text": str(n.get("text") or "")[:120]}
+                            if n.get("text") else {}),
                          **({"taught_by_user": True} if w_scale >= 1 else {})}
         ))
         # 更新扩散引擎的 name→node 索引
@@ -3054,8 +3496,9 @@ def _auto_consolidate_curiosity_knowledge(
         from graph_model import Edge as _GEdge
         existing = kg.get_edge(src, dst, rel)
         if existing:
-            if w > existing.weight:
-                existing.weight = w
+            # 证据累积（2026-10-30）：同一关系再次被抽取到 → 观察次数+1、
+            # 来源记账、weight 只升不降；不做"共现即因果"的越级加权。
+            existing.observe(source=source, weight_hint=w)
             continue
         _edge_ok = kg.add_edge(_GEdge(
             src=src, dst=dst, relation=rel, weight=w,
@@ -3935,6 +4378,14 @@ def process_nlp():
             data.get("text", "")
         ).strip()
 
+        # ── 测试隔离（根因1 · 2026-10-29"你明明没说过"取证）──
+        # body 带 "test":true 的回合只走"解析→检索→生成→出口闸"，跳过**一切**
+        # 持久化：chat_log、经验时间轴、话语_/剧情_/表达_ 节点、curiosity 注入、
+        # 知识沉淀、note_spoken/note_user_input。评测与联调不再往她的记忆里写
+        # "用户说过X"——此前测试流量落的假话语节点正是她"自信复述你没说过的话"
+        # 的实锤来源。真实通道（QQ/语音/桌面）从不带这个字段，行为零变化。
+        is_test = bool(data.get("test"))
+
         # ── 混合输入（2026-10-28）：一句话随附图片 → 云端视觉理解并入本轮语境。
         # 子闸 mixed_input_enabled 默认关：关时即便 body 带 image 也完全忽略，
         # text 与从前逐字节一致（零行为变化、零网络）。总闸 multimodal_enabled
@@ -4035,6 +4486,13 @@ def process_nlp():
             channel=_channel, sender=_sender or "user",
             sender_kind=_sender_kind, mentioned=_mentioned,
             text=fas_log.text(text), text_len=len(text))
+        # 对话热度标记：真人用户开口→热对话窗口内主动表达静默（见 cc 的
+        # proactive_hot_gap_s 闸）。other/self/空发送者不算（不给她"用户还在"的假象）。
+        if (_sender_kind not in ("other", "self") and not _sender.startswith("38237")
+                and not is_test):
+            try: cc.note_user_input()
+            except Exception:                        # noqa: BLE001
+                pass
         _cycle_id = None
         try:
             _cycle_id = internal_state.begin_cycle(
@@ -4080,14 +4538,15 @@ def process_nlp():
         # 经验时间轴：一句话是一条 OBSERVATION（§四：所有来源同一条轴）。
         # actor 写**实际说话者**（通道带来 sender 时）——"别人的话记成
         # user 说的"曾是通道把 other 当好消息吞掉才没暴露的失真。
-        try:
-            timeline.append(make_event(
-                EVENT_OBSERVATION, actor=_sender or "user", subject="utterance",
-                content={"text": text[:200], "channel": _channel,
-                         "sender_kind": _sender_kind, "mentioned": _mentioned},
-                source="nlp", meta={"cycle_id": _cycle_id}))
-        except Exception as _tle:
-            logger.debug(f"[Experience] 用户话语入轴跳过: {_tle}")
+        if not is_test:
+            try:
+                timeline.append(make_event(
+                    EVENT_OBSERVATION, actor=_sender or "user", subject="utterance",
+                    content={"text": text[:200], "channel": _channel,
+                             "sender_kind": _sender_kind, "mentioned": _mentioned},
+                    source="nlp", meta={"cycle_id": _cycle_id}))
+            except Exception as _tle:
+                logger.debug(f"[Experience] 用户话语入轴跳过: {_tle}")
 
         # 请求→动机翻译（2026-10-16 "让她玩她不玩"修复）：话里命中活动
         # 关键词则点亮其兴趣/试探偏好并唤醒生活循环——进入的是她已有的
@@ -4425,14 +4884,15 @@ def process_nlp():
         # （episodic 快衰减 + 概念激活随回合间衰减回落；长期学习仍只走
         # disposition/outcome/因果 既有通道）。
         _sa_info = None
-        try:
-            _sa_info = inject_utterance(kg, engine, text, parsed,
-                                        cycle_id=_cycle_id)
-            for _sid in (_sa_info or {}).get("seeds", []):
-                if _sid and _sid not in parsed_nodes:
-                    parsed_nodes.append(_sid)
-        except Exception as _sae:
-            logger.debug(f"[SpeechAct] 话语入图跳过: {_sae}")
+        if not is_test:
+            try:
+                _sa_info = inject_utterance(kg, engine, text, parsed,
+                                            cycle_id=_cycle_id)
+                for _sid in (_sa_info or {}).get("seeds", []):
+                    if _sid and _sid not in parsed_nodes:
+                        parsed_nodes.append(_sid)
+            except Exception as _sae:
+                logger.debug(f"[SpeechAct] 话语入图跳过: {_sae}")
 
         # -------------------------------------------------
         # 0a2. 情绪共振 → 认知状态变化（检测 ≠ 共情行为）
@@ -4443,8 +4903,9 @@ def process_nlp():
         #   语义佐证命中 → 额外注入有限的当前激活（emotion_resonance_boost，
         #                source=emotion，走正常扩散/衰减/cap 体系）
         # 情绪被激活只说明内部状态变了；是否共情/回应由行为竞争决定。
-        _resonance = _dsig.emotion_resonance(kg, engine, text,
-                                             parsed_nodes, parsed_edges)
+        _resonance = ({"activated": []} if is_test else
+                      _dsig.emotion_resonance(kg, engine, text,
+                                              parsed_nodes, parsed_edges))
         # 调制事件桥（R2 P7）：情绪 → 结构化事件 → 图上的 `影响` 边决定扇出。
         # 幅度与靶点不再是这里读的表（config.emotion_hormone_modulation 现在只是
         # 事件表的**出厂种子**，由 modulation_events.ensure_event_types 种进图）；
@@ -4521,7 +4982,7 @@ def process_nlp():
         # 相关性判定才被视为回答：答非所问 → 提问过期、兴趣保留、用户输入
         # 照常走自己的处理流程（好奇心不是强制打断，P8：允许不行动）。
         curiosity_resolved = None
-        if curiosity_engine.is_curiosity_active(kg):
+        if not is_test and curiosity_engine.is_curiosity_active(kg):
             curiosity_resolved = curiosity_engine.settle_inquiry(
                 kg, text, parsed_nodes=parsed_nodes, engine=engine, config=config)
             if curiosity_resolved.get("settled"):
@@ -4649,7 +5110,9 @@ def process_nlp():
         # 和后面的行为竞争决定——弱信号允许自然湮灭（什么都不做是合法的）。
         # 注意：curiosity_nodes 已经过滤了关系型短语。
         curiosity_info = {"triggered": False}
-        if not curiosity_resolved or not curiosity_resolved.get("settled"):
+        if is_test:
+            logger.info("[Test] 测试回合：跳过 curiosity 信号检测（不注入图谱节点）")
+        elif not curiosity_resolved or not curiosity_resolved.get("settled"):
             _cog_for_curiosity = {
                 "illocutionary_act": parsed.get("illocutionary_act", ""),
                 "dialogue_act": parsed.get("dialogue_act", ""),
@@ -4811,7 +5274,8 @@ def process_nlp():
         # 本轮焦点 vs 上轮预期：surprise 是"世界没按我以为的演化"的度量，
         # 进时间轴（经历层）+ 经 provider 抬 Learning/Consistency 驱动力。
         try:
-            _pb = prediction_baseline.observe([_n.id for _n in _dbg_topk[:8]])
+            _pb = ({"surprise": None} if is_test else
+                   prediction_baseline.observe([_n.id for _n in _dbg_topk[:8]]))
             if _pb.get("surprise") is not None and _pb["surprise"] >= 0.35:
                 timeline.append(make_event(
                     EVENT_COGNITIVE, actor="self", subject="prediction_error",
@@ -4971,6 +5435,22 @@ def process_nlp():
                 if _search_by_explicit:
                     # 参数绑定已在 resolver 完成（查询清洗/指示词归一）
                     _web_query = str(_si["parameters"].get("query") or "")[:30]
+                    # P4.4 搜索词品质接线（2026-11-01 实锤：查"流浪行星怎么
+                    # 被发现"，resolver 只剥标点，"你去X…到了告诉我"整句当
+                    # 查询 → bing 按"你"分词 → 返回《你》汉语字典/主题曲。
+                    # extract_search_query 剥对话噪声、保留目标+实质限定。
+                    # 提取失败/过短时回落 resolver 原查询（零行为回退）。
+                    try:
+                        import comm_state as _csq
+                        _pn_ids = [
+                            (_pn if isinstance(_pn, str) else _pn.get("id", ""))
+                            for _pn in (parsed.get("nodes") or [])]
+                        _eq, _edisp = _csq.extract_search_query(
+                            text, _pn_ids, "")
+                        if len(_eq.strip()) >= 2:
+                            _web_query = _eq[:40]
+                    except Exception as _eqe:
+                        logger.debug(f"[WebSearch] 查询清洗回落: {_eqe}")
                     if not _web_query.strip() and _subs:
                         _web_query = " ".join(_subs[:2])[:30]
                 else:
@@ -5349,7 +5829,7 @@ def process_nlp():
         # ── 叙事分段抽取触发：事件结构评分（Event-Structure Trigger）──
         _nt = narrative_score(text, profile=llm_budget.profile)
         _narrative_result = None
-        if _nt["decision"] == "narrative":  # 事件结构化触发（评分见 narrative_trigger）
+        if not is_test and _nt["decision"] == "narrative":  # 事件结构化触发（评分见 narrative_trigger）
             try:
                 if llm_budget.can_call("reason"):
                     llm_budget.register("reason", tokens=1200)
@@ -5393,7 +5873,7 @@ def process_nlp():
             f"illoc={parsed.get('illocutionary_act', '')}"
         )
 
-        if _should_extract_memory:
+        if not is_test and _should_extract_memory:
             logger.info("[Memory] 断言类输入, 触发 LLM 知识图谱抽取")
             with engine._lock:
                 topk_check, _ = engine.get_topk(k=20)
@@ -5495,9 +5975,9 @@ def process_nlp():
         # 不再文本→分类）。回应未建立则什么都不记：未观察到结果 ≠ neutral
         # （旧 ">4h→neutral" 与积极/抵触词表已退役）。
         try:
-            _fb = expression_feedback.observe_response(
+            _fb = (None if is_test else expression_feedback.observe_response(
                 kg, engine, timeline, pre=_fb_pre, user_text=text,
-                parsed=parsed, cycle_id=_cycle_id, config=config)
+                parsed=parsed, cycle_id=_cycle_id, config=config))
             if _fb is not None:
                 # buffer 兼容视图回填（reflection 消费的数据形态：四态+detail）
                 try:
@@ -5550,6 +6030,126 @@ def process_nlp():
                         f"[{_trace.get('state')}] hormone_mod={_mod.get('factor')}")
         except Exception as _e:
             logger.warning(f"[ExprFB] 回应观察失败（不影响本轮）: {_e}")
+
+        # ── 命题级接地（2026-10-31 P2）：把这句用户话关联到具体表达事件
+        #    与命题，驱动 cg 四态（told/acknowledged/shared/disputed）。
+        #    判定全为闭合词表+内容匹配（零 LLM）；关联不确定→不更新；
+        #    只动被实际触及的命题，同簇其余命题不连坐。测试回合照常
+        #    （纯读+内存态转移，无持久化副作用之外的写入）。
+        try:
+            import comm_state as _cs
+            _utt_id = ((_sa_info or {}).get("utterance_id")
+                       if isinstance(_sa_info, dict) else "")
+            _cs_changes = _cs.associate(kg, text, _utt_id, time.time())
+        except Exception as _p2e:                    # noqa: BLE001
+            logger.debug(f"[CommState] 接地关联跳过: {_p2e!r}")
+
+        # ── 持续承诺（2026-10-31 P3）：明确调查请求开账（幂等）；取消结案；
+        #    纠正→修复承诺（用户已给出内容则直接 ready，不机械重查）。
+        #    commitment 用 status="tracked"——刻意避开 ST_READY，绝不进
+        #    表达候选池；生命周期 cstate 由承诺门/交付回执驱动。
+        try:
+            import comm_state as _cs
+            _tkey = _cs.target_key([str(x) for x in (parsed.get("nodes") or [])],
+                                   text)
+            if _tkey and _cs._CANCEL_RE.search(text):
+                with kg._lock:
+                    for _cn in kg.nodes.values():
+                        _cea = _cn.extra_attrs or {}
+                        if (_cea.get("kind") == "commitment"
+                                and _cea.get("target_key") == _tkey
+                                and _cea.get("cstate") in ("open", "working",
+                                                           "ready")):
+                            _cea["cstate"] = "cancelled"
+                            _cea["updated_at"] = time.strftime(
+                                "%Y/%m/%d %H:%M:%S")
+                logger.info("[Commit] 用户取消请求: %s", _tkey)
+            elif _tkey and len(_tkey) >= 2 and _cs._COMMIT_RE.search(text):
+                _tgt = None
+                with kg._lock:
+                    for _cn in kg.nodes.values():
+                        _cea = _cn.extra_attrs or {}
+                        if _cea.get("kind") == "commitment"                                 and _cea.get("target_key") == _tkey:
+                            _tgt = _cn
+                            break
+                if _tgt is not None:
+                    _tcea = _tgt.extra_attrs or {}
+                    if _tcea.get("cstate") in ("open", "working", "ready"):
+                        pass                        # 账还挂着 → 不重复开
+                    elif _tcea.get("cstate") == "delivered":
+                        # 用户明确再次要求 → 重激活旧承诺（历史保留）
+                        _cs.reactivate_commitment(_tcea, time.time(),
+                                                  reason="user_reask")
+                        logger.info("[Commit] 重激活已交付承诺: %s", _tgt.id)
+                    else:                           # cancelled → 重开新账
+                        _tgt.extra_attrs["cstate"] = "open"
+                        _tgt.extra_attrs["attempts"] = 0
+                        _tgt.extra_attrs["updated_at"] = time.strftime(
+                            "%Y/%m/%d %H:%M:%S")
+                        logger.info("[Commit] 重开取消的承诺: %s", _tgt.id)
+                else:
+                    _utt_id = ((_sa_info or {}).get("utterance_id")
+                               if isinstance(_sa_info, dict) else "")                         or ("话语_" + time.strftime("%H%M%S"))
+                    _basis = [str(x) for x in (parsed.get("nodes") or [])
+                              if str(x) in kg.nodes][:3]
+                    if _utt_id in kg.nodes:
+                        _basis.append(_utt_id)
+                    with kg._lock:
+                        _cid = "CI_" + str(int(time.time() * 1000) % 10 ** 9)
+                        kg.add_node(Node(
+                            id=_cid, weight=0.5, label="intention",
+                            graph_space="self",
+                            extra_attrs={
+                                "type": "intention", "kind": "commitment",
+                                "status": "tracked", "cstate": "open",
+                                "target_key": _tkey, "owed_to": "user",
+                                "target_disp": next(
+                                    (str(x) for x in (parsed.get("nodes") or [])
+                                     if _cs.norm_key(str(x)) == _tkey), _tkey),
+                                "question_text": text[:100],
+                                "basis": _basis, "source_utt": _utt_id,
+                                "created_at": time.strftime(
+                                    "%Y/%m/%d %H:%M:%S"),
+                                "created_ts": time.time(),
+                                "updated_ts": time.time(),
+                                "explain": "用户明确调查请求"}))
+                    logger.info("[Commit] 开账: %s target=%s", _cid, _tkey)
+                    logger.info("[Commit] 开账: %s target=%s", _cid, _tkey)
+            elif isinstance(locals().get("_cs_changes"), list) and any(
+                    c[2] == "disputed" for c in _cs_changes):
+                # 修复型承诺：用户纠正了她讲过的命题
+                _disputed = [c[0] for c in _cs_changes if c[2] == "disputed"]
+                # 用户纠正里自带实质内容（长于被纠正命题名+8）→ 证据在手，
+                # 直接 ready（结果=用户话语节点），不机械重查
+                _rich = len(str(text or "")) > len(
+                    "".join(str(c) for c in _disputed)) + 8
+                with kg._lock:
+                    _cid = "CI_" + str(int(time.time() * 1000) % 10 ** 9 + 1)
+                    _cea = {
+                        "type": "intention", "kind": "commitment",
+                        "status": "tracked",
+                        "cstate": ("ready" if _rich else "open"),
+                        "target_key": _disputed[0],
+                        "owed_to": "user", "repair_of": _disputed,
+                        "basis": ([str(_utt_id)] if _utt_id in kg.nodes
+                                  else []),
+                        "source_expr": (kg.nodes[_disputed[0]].extra_attrs
+                                        or {}).get("told_by") or "",
+                        "created_at": time.strftime("%Y/%m/%d %H:%M:%S"),
+                        "created_ts": time.time(), "updated_ts": time.time(),
+                        "explain": "纠正修复"}
+                    if _rich and _utt_id in kg.nodes:
+                        # 用户纠正里自带事实内容 → 用户话语节点即证据
+                        _un = kg.nodes.get(_utt_id)
+                        if _un is not None:
+                            _un.extra_attrs["result_of"] = _cid
+                            _cea["result_nodes"] = [_utt_id]
+                    kg.add_node(Node(id=_cid, weight=0.5, label="intention",
+                                     graph_space="self", extra_attrs=_cea))
+                logger.info("[Commit] 修复承诺: %s props=%s rich=%s",
+                            _cid, _disputed, _rich)
+        except Exception as _c3e:                    # noqa: BLE001
+            logger.debug(f"[Commit] 承诺开账跳过: {_c3e!r}")
 
         # 交流目标 Monitor（interaction_planner；config.interaction_planner
         # 缺省=关，关时函数首行短路、行为逐位不变。审计见
@@ -5787,9 +6387,36 @@ def process_nlp():
                 _cog_state_slice = render_cognitive_state(
                     kg, ci=None, istate=internal_state,
                     said_recent=None, budget=1600,
-                    life_events=cc._life_events())
+                    life_events=cc._life_events(),
+                    include_body=not bool(config.get("grounded_voice", False)))
             except Exception:                        # noqa: BLE001
                 _cog_state_slice = ""
+            _commit_lines = []
+            try:
+                import comm_state as _cs
+                _tk_text = _cs.norm_key(text)
+                with kg._lock:
+                    for _cn in kg.nodes.values():
+                        _cea = _cn.extra_attrs or {}
+                        if _cea.get("kind") == "commitment" \
+                                and _cea.get("cstate") == "ready" \
+                                and str(_cea.get("target_key") or "") \
+                                in _tk_text:
+                            _res_txt = ""
+                            for _rid in (_cea.get("result_nodes") or []):
+                                _rn5 = kg.nodes.get(str(_rid))
+                                if _rn5 is not None:
+                                    _ea5 = _rn5.extra_attrs or {}
+                                    _res_txt = str(_ea5.get("text")
+                                                   or _ea5.get("query")
+                                                   or "")[:110]
+                            if _res_txt:
+                                _commit_lines.append(
+                                    f"- （你之前让我查的"
+                                    f"「{_cea.get('target_key')}」有结果了）"
+                                    f"{_res_txt}")
+            except Exception:                        # noqa: BLE001
+                _commit_lines = []
             _cog_full = build_cognitive_context(
                 cognitive_state=_cog_state_slice,
                 text=text, channel=_channel, parsed=parsed,
@@ -5812,7 +6439,14 @@ def process_nlp():
                     llm_mode_min=1, limit=3)
                     if (not _reflex_fast and not _l1_fast) else []),
                 recent_dialogue=get_chat_log().recent(n=6),
-                faiss_hits=faiss_hits,
+                # 时间轴事实进回答侧（2026-10-30）：与主动账本同一数据源；
+                # topic_words=本轮概念词 → "上次玩X是什么时候"能翻到近窗外
+                # 的历史对局（编"前天/第三幕"实锤）。纯读无副作用，测试回合
+                # 也照常注入（隔离的是"写入"，不是"事实"）。
+                life_facts=((cc._life_events(
+                    k=4, topic_words=[str(n) for n in
+                                      (parsed.get("nodes") or [])]) or [])
+                    + _commit_lines),
                 recalled_nodes=[(h.get("hit") if isinstance(h, dict) else str(h))
                                 for h in (faiss_hits or [])][:12],
                 tendencies=_tendencies,
@@ -5915,7 +6549,8 @@ def process_nlp():
                 and (parsed.get("needs_reply", True) or _mc_session_action
                      or _user_action_result)
                 and (not _silence_chosen or _mc_session_action)):
-            _ctx_l1 = compile_for_language(_cog_full, path="L1")
+            _ctx_l1 = compile_for_language(_cog_full, path="L1",
+                                            grounded=bool(config.get("grounded_voice", False)))
             _ev1 = _ctx_l1.get("action_evidence") or {}
             if not _ev1 or _ev1.get("status") in (None, "", "none"):
                 # 会话状态机的结果是本轮最该说出口的事（不经 LLM 解析也要说）
@@ -5925,32 +6560,54 @@ def process_nlp():
                     llm_budget.register("language", tokens=200)
                     with fas_log.llm_purpose("response_generation_L1"):
                         llm_answer = nlp.answer_short(
-                            text, _ev1 or None, cognitive_context=_ctx_l1)
+                            text, _ev1 or None, cognitive_context=_ctx_l1,
+                            native_dialogue=bool(
+                                config.get("native_dialogue_context", False)))
                     logger.info(f"[NLP] L1 短回应: {(llm_answer or '')[:80]}")
             except Exception as _ase:
                 logger.warning(f"[NLP] L1 短回应失败（转正常回答）: {_ase}")
                 llm_answer = None
 
-            # L1 复读检测（2026-10-24 实锤：同一问题四连问答同一句，prompt
-            # 反读规则对 flash 模型无效）→ 丢弃 L1 答案、落回 L2 重答——
-            # L2 有更全上下文（节点正文、事实账本）与更强生成档，且其
-            # 【近期对话】同样含旧答案与反读规则。只拦"整句归一后相同"
-            # 的复读；"在/嗯"这类自然短应答（<8 字）不受影响。
+            # L1 复读检测（2026-10-24 实锤；2026-10-29 加强）：同一/换个说法
+            # 重复自己最近说过的话 → 丢弃 L1 答案、落回 L2 重答（L2 上下文更全、
+            # 档更强）。旧版只比"上一轮整句相等"，中间隔一条就漏（14:24 与 14:30
+            # 两句"刚在想…回神"一字不差却放行）。现按**最近 6 句 + 字符二元组
+            # 包含度≥0.8**判复读；<8 字的自然短应答（"在/嗯"）不受影响。
             if llm_answer:
                 try:
-                    _lrec = get_chat_log().recent(n=2)
-                    _last_sr = ""
-                    for _r in reversed(_lrec):
-                        if _r.get("system_response"):
-                            _last_sr = str(_r["system_response"])
-                            break
+                    _lrec = get_chat_log().recent(n=8)
+                    # recent() 是旧→新排序，"最近 6 句"必须倒序取——
+                    # 旧写法 [:6] 拿的是最旧 6 条，恰好排除刚说的话（2026-10-30
+                    # 实锤：18:52 逐字复读 18:48 主动话语却没进比对窗）
+                    _recent_sr = [str(r["system_response"]) for r in reversed(_lrec)
+                                  if r.get("system_response")]
                     _norm = lambda s: "".join(
-                        ch for ch in str(s) if ch.isalnum())[:60]
-                    if _last_sr and len(_norm(llm_answer)) >= 8 \
-                            and _norm(llm_answer) == _norm(_last_sr):
-                        logger.info("[NLP] L1 复读检测：与上一轮回答相同 "
-                                    "→ 升级 L2 重答")
-                        llm_answer = None
+                        ch for ch in str(s) if ch.isalnum())
+
+                    def _bg(s):
+                        return {s[i:i + 2] for i in range(len(s) - 1)}
+                    _c = _norm(llm_answer)
+                    if len(_c) >= 8:
+                        _cb = _bg(_c)
+                        for _sp in _recent_sr[:6]:
+                            _spn = _norm(_sp)
+                            if len(_spn) < 8:
+                                continue
+                            _sb = _bg(_spn)
+                            # 包含度：新句有多少二元组是刚说过的原样
+                            if _cb and len(_cb & _sb) / len(_cb) >= 0.8:
+                                logger.info("[NLP] L1 复读检测：与最近回答高度"
+                                            "雷同 → 升级 L2 重答")
+                                llm_answer = None
+                                break
+                            # 起手式套话（2026-10-29"三遍一样开头"）：开头 6 字
+                            # 与刚说过的雷同 → 也算复读，升级 L2 换个说法
+                            if (len(_c) >= 10 and len(_spn) >= 10
+                                    and _c[:6] == _spn[:6]):
+                                logger.info("[NLP] L1 复读检测：起手式与最近回答"
+                                            "雷同 → 升级 L2 重答")
+                                llm_answer = None
+                                break
                 except Exception:
                     pass
 
@@ -6052,7 +6709,8 @@ def process_nlp():
                     # L2 全编译：输出键与重构前的扁平 _cog_ctx 完全兼容
                     # （nlp_processor 消费侧零行为变化），并附带
                     # decision/action_evidence 升级契约（证据状态感知渲染）。
-                    _cog_ctx = compile_for_language(_cog_full, path="L2")
+                    _cog_ctx = compile_for_language(_cog_full, path="L2",
+                                                    grounded=bool(config.get("grounded_voice", False)))
                     # reflex 快路径已在 turn 开头执行过 → 这里整体跳过防重复。
                     # （旧内联的 MODE0 反射块与 turn 开头同源：若回合中途
                     #  才连上世界，也已在 session 块里走向用户，不再重复挖指令）
@@ -6071,7 +6729,90 @@ def process_nlp():
                         with fas_log.llm_purpose("response_generation"):
                             llm_answer = nlp.answer_question(
                                 text, topk_nodes, knowledge_edges,
-                                context_type=_ctx_type, cognitive_context=_cog_ctx)
+                                context_type=_ctx_type, cognitive_context=_cog_ctx,
+                                native_dialogue=bool(
+                                    config.get("native_dialogue_context", False)))
+                            # L2 复读出口闸（2026-10-30 实锤：问"为什么不看看"
+                            # 被逐字复读 27 分钟前的主动话语；旧检测只护 L1 路径）：
+                            # 与最近 6 句（含主动话）二元组包含度≥0.8 或起手 6 字
+                            # 雷同 → 经既有【回应约束】通道带令重答一次（同
+                            # L1→L2 降级先例，仅命中时才有第二次调用）。
+                            if llm_answer:
+                                try:
+                                    _nrm = lambda s: "".join(
+                                        ch for ch in str(s) if ch.isalnum())
+                                    _cand = _nrm(llm_answer)
+                                    if len(_cand) >= 8:
+                                        _rec = [str(r.get("system_response") or "")
+                                                for r in reversed(
+                                                    get_chat_log().recent(n=8) or [])
+                                                if r.get("system_response")]
+                                        _bg3 = lambda s: {
+                                            s[i:i + 2] for i in range(len(s) - 1)}
+                                        _cb3 = _bg3(_cand)
+                                        _echo = False
+
+                                        def _is_echo(_a):
+                                            _cn = _nrm(_a)
+                                            if len(_cn) < 8:
+                                                return False
+                                            _cb = _bg3(_cn)
+                                            for _sp in _rec[:6]:
+                                                _spn = _nrm(_sp)
+                                                if len(_spn) < 8:
+                                                    continue
+                                                if _cb and len(
+                                                        _cb & _bg3(_spn)) / len(_cb) >= 0.8:
+                                                    return True
+                                                if (len(_cn) >= 10
+                                                        and _cn[:6] == _spn[:6]):
+                                                    return True
+                                            return False
+                                        _echo = _is_echo(llm_answer)
+                                        if _echo:
+                                            logger.info(
+                                                "[NLP] L2 复读检测：与最近话语雷同"
+                                                " → 带回应约束重答一次")
+                                            _cc2 = dict(_cog_ctx or {})
+                                            _cc2["response_constraints"] = list(
+                                                (_cog_ctx or {}).get(
+                                                    "response_constraints") or []) + [
+                                                "这句回复你上一轮已经原样说过——"
+                                                "不要复述旧话，直接回答此刻问的问题"]
+                                            llm_answer = nlp.answer_question(
+                                                text, topk_nodes, knowledge_edges,
+                                                context_type=_ctx_type,
+                                                cognitive_context=_cc2,
+                                                native_dialogue=bool(config.get(
+                                                    "native_dialogue_context", False)))
+                                            # 重答仍是复读 → 丢弃，交给既有降级/
+                                            # 致歉路径；逐字复读发出去比不回更糟
+                                            if llm_answer and _is_echo(llm_answer):
+                                                logger.info("[NLP] L2 复读：重答仍雷同"
+                                                            " → 丢弃该回答")
+                                                llm_answer = None
+                                except Exception:                    # noqa: BLE001
+                                    logger.debug("[NLP] L2 复读检测跳过", exc_info=True)
+
+                        # 承诺被动交付（P3）：结果就绪且本轮用户话题相关
+                        # → 随回答交付（在场性优先于主动回访）；无关话题不插
+                        try:
+                            import comm_state as _cs
+                            with kg._lock:
+                                for _cn in list(kg.nodes.values()):
+                                    _cea = _cn.extra_attrs or {}
+                                    if (_cea.get("kind") == "commitment"
+                                            and _cea.get("cstate") == "ready"
+                                            and str(_cea.get("target_key") or "")
+                                            in _cs.norm_key(text)):
+                                        _cea["cstate"] = "delivered"
+                                        _cea["delivery_event"] = f"turn:{_cycle_id}"
+                                        _cea["updated_at"] = time.strftime(
+                                            "%Y/%m/%d %H:%M:%S")
+                                        logger.info("[Commit] 被动交付: %s",
+                                                    _cn.id)
+                        except Exception:            # noqa: BLE001
+                            logger.debug("[Commit] 被动交付检查跳过", exc_info=True)
                         llm_budget.register(_mode, tokens=800)
                     # None 是"预算/模式拒绝"的合法结果（上方降级分支），不是
                     # 异常——老代码在这里无条件切片，一旦 can_call 返回 False
@@ -6156,7 +6897,7 @@ def process_nlp():
             _llm_answer_failed = True
 
         # 经验时间轴：她说的话是一条 ACTION（actor=self；沉默则无事件——如实）
-        if llm_answer is not None and not _llm_answer_failed:
+        if not is_test and llm_answer is not None and not _llm_answer_failed:
             try:
                 _say_evt = make_event(
                     EVENT_ACTION, actor="self", subject="say",
@@ -6418,45 +7159,47 @@ def process_nlp():
 
         # ── 对话日志 ──
         chat_log = get_chat_log()
-        chat_log.record(
-            user_input=text,
-            system_response=llm_answer,
-            curiosity=curiosity_question is not None,
-            curiosity_question=curiosity_question,
-            curiosity_resolved=curiosity_resolved is not None and curiosity_resolved.get("resolved", False),
-            curiosity_answer=curiosity_resolved.get("answer") if curiosity_resolved else None,
-        )
-        # 双线合账（2026-10-18）：刚说过的回复占用主动表达的冷却与限额
-        # 窗口——堵住"回复完 4 秒主动又播一条同内容"的双声道怪相。
-        if llm_answer:
-            try:
-                cc.note_spoken()
-            except Exception:                        # noqa: BLE001
-                logger.debug("[note_spoken] 跳过", exc_info=True)
+        if not is_test:
+            chat_log.record(
+                user_input=text,
+                system_response=llm_answer,
+                curiosity=curiosity_question is not None,
+                curiosity_question=curiosity_question,
+                curiosity_resolved=curiosity_resolved is not None and curiosity_resolved.get("resolved", False),
+                curiosity_answer=curiosity_resolved.get("answer") if curiosity_resolved else None,
+            )
+            # 双线合账（2026-10-18）：刚说过的回复占用主动表达的冷却与限额
+            # 窗口——堵住"回复完 4 秒主动又播一条同内容"的双声道怪相。
+            if llm_answer:
+                try:
+                    cc.note_spoken(text=llm_answer)
+                except Exception:                        # noqa: BLE001
+                    logger.debug("[note_spoken] 跳过", exc_info=True)
 
         # ── 表达事件入图（ExprFB）+ buffer 兼容视图 ──
         # FAS 每轮表达（含选择沉默）成为统一图谱中的事件节点：
         # 表达本身是激活源，"关于话题/涉及行为/经历"边让它成为下一轮
         # 用户输入可以"回应到"的结构；buffer 只是内存镜像（反思兼容）。
-        try:
-            expression_feedback.record_expression(
-                kg, engine, buffer,
-                user_text=text,
-                answer=None if _llm_answer_failed else llm_answer,
-                behavior=classify_behavior(llm_answer),
-                context=_behavior_contexts[0],
-                context_ids=_behavior_contexts,
-                dialogue_act=parsed.get("dialogue_act", ""),
-                response_expectation=parsed.get("response_expectation", ""),
-                topics=[
-                    n if isinstance(n, str) else n.get("id", "")
-                    for n in (parsed.get("nodes") or [])[:8]
-                ],
-                silence_chosen=_silence_chosen,
-                cycle_id=_cycle_id,
-                config=config)
-        except Exception as _ee:
-            logger.warning(f"[ExprFB] 表达事件记录失败: {_ee}")
+        if not is_test:
+            try:
+                expression_feedback.record_expression(
+                    kg, engine, buffer,
+                    user_text=text,
+                    answer=None if _llm_answer_failed else llm_answer,
+                    behavior=classify_behavior(llm_answer),
+                    context=_behavior_contexts[0],
+                    context_ids=_behavior_contexts,
+                    dialogue_act=parsed.get("dialogue_act", ""),
+                    response_expectation=parsed.get("response_expectation", ""),
+                    topics=[
+                        n if isinstance(n, str) else n.get("id", "")
+                        for n in (parsed.get("nodes") or [])[:8]
+                    ],
+                    silence_chosen=_silence_chosen,
+                    cycle_id=_cycle_id,
+                    config=config)
+            except Exception as _ee:
+                logger.warning(f"[ExprFB] 表达事件记录失败: {_ee}")
 
         if _silence_chosen:
             response_data["behavior"] = "silence"
@@ -10840,6 +11583,46 @@ if __name__ == "__main__":
             5000
         )
     )
+
+    # ── P5.10 进程取证观测（2026-11-01：19:33 无痕死亡，事件查看器与
+    # crash.log 均无记录 ⇒ 非崩溃 ⇒ 需要补齐"线程静默死亡"与"资源趋势"
+    # 两类盲区。纯观测，零行为改动。 ──
+    try:
+        import threading as _thx
+
+        def _thread_except_hook(args):                       # noqa: ANN001
+            try:
+                logger.error(
+                    "[Fatal] 线程未处理异常: thread=%s exc=%r",
+                    getattr(args.thread, 'name', '?'), args.exc)
+            except Exception:                                # noqa: BLE001
+                pass
+
+        _thx.excepthook = _thread_except_hook
+
+        import psutil as _psu
+
+        _proc = _psu.Process()
+
+        def _mem_sample():                                   # noqa: ANN001
+            try:
+                m = _proc.memory_info()
+                logger.info(
+                    "[Obs] 内存采样 rss=%.0fMB threads=%d",
+                    m.rss / 1048576, _proc.num_threads())
+            except Exception:                                # noqa: BLE001
+                pass
+            _t = _thx.Timer(600.0, _mem_sample)
+            _t.daemon = True
+            _t.start()
+
+        _mem_sample()
+        logger.info("[Obs] 进程取证观测已启动（线程钩子+内存采样/10min）")
+    except Exception as _obe:                              # noqa: BLE001
+        try:
+            logger.warning(f"[Obs] 取证观测启动失败（不影响主流程）: {_obe}")
+        except Exception:                                    # noqa: BLE001
+            pass
 
     # ── 监听地址 ──
     # 默认只监听回环（127.0.0.1）。原因：全部 145 个路由无鉴权，且 /api/nodes

@@ -163,7 +163,7 @@ class QQChannel:
             to = 0
         if not to:
             # 主动投递（send_text）的 meta 没有 sender——回落到配置的默认
-            # 目标（qq_default_target=柘榴）。白名单照旧把关：默认目标
+            # 目标（qq_default_target）。白名单照旧把关：默认目标
             # 不在 qq_friends 里同样拒发。
             try:
                 to = int(self._cfg.get("qq_default_target") or 0)
