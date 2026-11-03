@@ -233,13 +233,31 @@ class SelfGraphManager:
                     "confidence": node.confidence}
 
     def adjust_preference_confidence(self, target: str, delta: float) -> bool:
-        """微调已有 preference 的置信度。"""
+        """微调已有 preference 的置信度。
+
+        P5.14 S0：confidence 变更可追溯——真实变化写入 evolution log
+        并打 SELF 通道观测（delta=0 的空更新不产生噪声）。"""
         node_id = f"偏好: {target}"
         node = self.kg.get_node(node_id)
         if node:
+            _old = float(node.confidence)
             node.confidence = max(0.1, min(0.95, node.confidence + delta))
             node.extra_attrs["confidence"] = node.confidence
-            node.touch()
+            if abs(node.confidence - _old) > 1e-9:
+                node.touch()
+                try:
+                    import fas_log
+                    get_evolution_log().note_node_updated(
+                        node_id, {"confidence": node.confidence,
+                                  "confidence_delta": round(delta, 4)})
+                    fas_log.get_logger(fas_log.SELF).info(
+                        "preference_confidence_changed",
+                        f"偏好置信 {_old:.2f}→{node.confidence:.2f}",
+                        node_id=node_id, old=round(_old, 4),
+                        new=round(float(node.confidence), 4),
+                        delta=round(delta, 4))
+                except Exception:
+                    pass
             return True
         return False
 
@@ -261,7 +279,14 @@ class SelfGraphManager:
         }
 
     def update_user_relationship(self, updates: dict) -> bool:
-        """更新用户关系节点。"""
+        """更新用户关系节点。
+
+        touch diff 门控（P5.14 S0，2026-11-03）：interaction_count/
+        last_interaction 属台账性记账——每轮对话都变，无条件 touch 会让
+        该节点恒热、反复进念头 basis（P5.10 审计：自我指涉反刍燃料）。
+        只有 roles/attention_areas/important_experiences 发生**真实信息
+        增量**时才 touch（那才是自我认知更新）；纯记账更新只写数据、
+        不碰激活时间戳。"""
         self._ensure_self()
         node = self.kg.get_node("用户关系")
         if node is None:
@@ -284,6 +309,7 @@ class SelfGraphManager:
                 weight=0.7, relation_category="social_relation"
             ))
 
+        info_changed = False
         for key, value in updates.items():
             if key in ("interaction_count",):
                 node.extra_attrs[key] = value
@@ -293,12 +319,15 @@ class SelfGraphManager:
                     for v in value:
                         if v not in existing:
                             existing.append(v)
+                            info_changed = True
                 elif value not in existing:
                     existing.append(value)
+                    info_changed = True
                 node.extra_attrs[key] = existing
             elif key in ("first_interaction", "last_interaction"):
                 node.extra_attrs[key] = value
-        node.touch()
+        if info_changed:
+            node.touch()
         return True
 
     def increment_interaction(self):
