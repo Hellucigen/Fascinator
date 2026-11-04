@@ -1548,6 +1548,33 @@ class ContinuousCognition:
         except Exception:                        # noqa: BLE001
             return 0.0
 
+    def _voice_readout(self) -> list:
+        """音色桥读数（P5.14，只读）：从热的先天性向节点取范例短句。
+
+        这些节点经 Self→具有 边被常态扩散点亮；此处按激活降序取其
+        exemplars（原创节奏短句，非记忆非歌词），去重封顶。语气是这些
+        短句喂给语言层"那种感觉"，不是让她照抄——也不进 chat_log。"""
+        _hot = []
+        with self.kg._lock:
+            for n in self.kg.nodes.values():
+                ea = n.extra_attrs or {}
+                if str(ea.get("type") or "") != "voice_predisposition":
+                    continue
+                _a = float(n.activation or 0.0)
+                if _a >= 0.25 and ea.get("exemplars"):
+                    _hot.append((_a, [str(x) for x in ea["exemplars"]]))
+        _hot.sort(key=lambda x: -x[0])
+        out, seen = [], set()
+        for _a, exs in _hot:
+            for line in exs:
+                k = "".join(line.split())
+                if k and k not in seen:
+                    seen.add(k)
+                    out.append(line)
+                if len(out) >= 5:
+                    return out
+        return out
+
     def _motivation_present(self, axis: str):
         """动机轴：读现有场信号（drive.curiosity / drive.social），不新增机制。
         读数不可得（无 drive_evaluator/异常）→ (True, "unavailable")：
@@ -2948,6 +2975,14 @@ class ContinuousCognition:
             _stance = {"one_thing": 0.0, "observe_first": False,
                        "silence_prior": _stance.get("silence_prior", 0.0),
                        "stances": _stance.get("stances", {})}
+        # P5.14 语气桥：先天性向范例（独立开关 voice_bridge_enabled；
+        # 音色节点从图里来、非 chat_log、非歌词；关掉即完全不注入）
+        if (getattr(self, "config", None) or {}).get(
+                "voice_bridge_enabled", True):
+            _vf_fn = getattr(self, "_voice_readout", None)
+            _voice_lines = _vf_fn() if callable(_vf_fn) else []
+        else:
+            _voice_lines = []
         ctx = render_cognitive_state(self.kg, ci=ci,
                                      istate=getattr(self, "internal_state",
                                                     None),
@@ -2955,6 +2990,7 @@ class ContinuousCognition:
                                      raw_dialog=_raw,
                                      life_events=self._life_events(),
                                      stance=_stance,
+                                     voice_lines=_voice_lines,
                                      # 修法A(源头对齐)：grounded_voice 关心渲染
                                      include_body=not bool((self.config or {}).get(
                                          "grounded_voice", False)))
@@ -4052,7 +4088,7 @@ def _state_node_note(n) -> str:
 def render_cognitive_state(kg, ci=None, istate=None, said_recent=None,
                            budget=2400, now=None, raw_dialog=None,
                            life_events=None, include_body=True,
-                           stance=None) -> str:
+                           stance=None, voice_lines=None) -> str:
     """当前认知状态切片：先给**真实记录**（近期对话原文 raw_dialog、
     实际发生的行动 life_events——谁做的、什么时候），再给图谱摘要
     （节点+性质标注+真实边）、内部状态、最近说过的话、时间。
@@ -4241,6 +4277,14 @@ def render_cognitive_state(kg, ci=None, istate=None, said_recent=None,
         out.append("【它们之间真实的连线（方向=从我指向；共同出现≠因果）】\n"
                    + "\n".join(f"- {s} -{r}-> {d}（权重 {w}）"
                                for s, r, d, w in edges[:20]))
+    # ── P5.14 语气桥：她说话的样子（先天性向范例）──
+    # 这些短句来自 designer_seed 音色节点，不是她真说过的话、不是歌词、
+    # 不进 chat_log；只喂"那种感觉"。措辞仍由语言层自由决定，非模板。
+    if voice_lines:
+        out.append(
+            "【她说话的样子（她的音色和节奏——不是这次要说的内容，也不是"
+            "记忆里她说过哪些话；别照搬这些短句，找那个轻、慢、留白的感觉"
+            "就好）】\n" + "\n".join("- " + str(v) for v in voice_lines[:5]))
     # 思路流（2026-10-16）：自由思考节点衰减很快，多数已低于上面的 0.3
     # 热线——但被问"你在想什么/干嘛"时，恰恰是这些内容本身。按创建时间
     # 取最近 3 条（不看激活），连同酝酿中未说出口的念头一起入切片。

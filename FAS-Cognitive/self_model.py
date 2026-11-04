@@ -280,14 +280,17 @@ class SelfGraphManager:
         }
 
     def ensure_seed_personality(self) -> dict:
-        """P5.14 S1/S2b：初始人格立场幂等播种（designer_seed）。
+        """P5.14 S1/S2b/语气桥：初始人格立场 + 先天性向幂等播种（designer_seed）。
 
         补缺失节点/边；已存在的节点不 touch、不重复建边。唯一例外：
         无任何证据的 designer_seed 节点随设计先验升档（S2b），有证据后
         此路径永久关闭。本方法只写图谱——不接任何行为/学习入口
-        （S3 冻结），立场参与认知靠自身作为普通节点进入既有扩散。"""
+        （S3 冻结），立场/音色参与认知靠自身作为普通节点进入既有扩散。
+        音色节点与真实历史（chat_log）彻底分离：evidence_count=0、
+        source=designer_seed，是"先天音色"，不是她说过的话。"""
         try:
             from personality_seed import (STANCE_SEEDS, STANCE_PRIOR,
+                                          VOICE_SEEDS, VOICE_PRIOR,
                                           stance_confidence,
                                           stance_edge_weight)
         except Exception as _ime:
@@ -295,64 +298,70 @@ class SelfGraphManager:
             return {"created": [], "skipped": [], "error": str(_ime)}
         out = {"created": [], "skipped": []}
         self._ensure_self()
-        conf0 = stance_confidence(0.0, 0.0, STANCE_PRIOR)
-        for seed in STANCE_SEEDS:
-            sid = seed["id"]
-            node = self.kg.get_node(sid)
-            if node is not None:
-                # P5.14 S2b：先验升档（designer_seed 且 evidence 全空时，
-                # prior/confidence/边权随当前 STANCE_PRIOR 上移）。一旦积累
-                # 了任何证据即冻结此路径——先验可被经历改写，不被设计
-                # 反复改写。
-                _ea = node.extra_attrs or {}
-                if (str(_ea.get("source") or "") == "designer_seed"
-                        and not _ea.get("evidence_pos")
-                        and not _ea.get("evidence_neg")
-                        and float(_ea.get("prior", {}).get(
-                            "conf", 0.0) or 0.0)
-                        < float(STANCE_PRIOR["conf"])):
-                    _old = float(node.confidence)
-                    _ea["prior"] = dict(STANCE_PRIOR)
-                    node.confidence = stance_confidence(0.0, 0.0,
-                                                        STANCE_PRIOR)
-                    _ea["confidence"] = node.confidence
-                    _w = stance_edge_weight(node.confidence)
-                    for e in self.kg.edges:
-                        if e.src == SELF_ID and e.dst == sid:
-                            e.weight = _w
-                    logger.info(
-                        f"[SelfModel] 种子先验升档: {sid} "
-                        f"conf {_old:.2f}→{node.confidence:.2f} "
-                        f"(edge→{_w})，无证据期设计先验调整")
-                out["skipped"].append(sid)
-                continue
-            node = Node(
-                id=sid, weight=0.5, label="declarative-semantic",
-                graph_space="self",
-                confidence=conf0,
-                extra_attrs={
-                    "type": "belief",
-                    "content": seed["content"],
-                    "source": "designer_seed",
-                    "prior": dict(STANCE_PRIOR),
-                    "evidence_pos": 0,
-                    "evidence_neg": 0,
-                    "topic_votes": {},
-                    "evidence_refs": [],
-                    "evidence_count": 0,
-                    "confidence": conf0,
-                    "first_observed": now_str(),
-                    "last_reinforced": now_str(),
-                })
-            self.kg.add_node(node)
-            self.kg.add_edge(Edge(
-                src=SELF_ID, dst=sid, relation=REL_BELIEF,
-                weight=stance_edge_weight(conf0),
-                relation_category="cognitive_relation"))
-            out["created"].append(sid)
-            logger.info(
-                f"[SelfModel] 种子立场播种: {sid} conf={conf0} "
-                f"(designer_seed, prior={STANCE_PRIOR})")
+
+        def _seed_group(seeds, prior, node_type, relation, tag):
+            conf0 = stance_confidence(0.0, 0.0, prior)
+            for seed in seeds:
+                sid = seed["id"]
+                node = self.kg.get_node(sid)
+                if node is not None:
+                    # 先验升档（无证据的 designer_seed 随当前先验上移；
+                    # 一旦积累证据永久冻结——经历优先于设计）
+                    _ea = node.extra_attrs or {}
+                    if (str(_ea.get("source") or "") == "designer_seed"
+                            and not _ea.get("evidence_pos")
+                            and not _ea.get("evidence_neg")
+                            and float(_ea.get("prior", {}).get(
+                                "conf", 0.0) or 0.0)
+                            < float(prior["conf"])):
+                        _old = float(node.confidence)
+                        _ea["prior"] = dict(prior)
+                        node.confidence = stance_confidence(0.0, 0.0, prior)
+                        _ea["confidence"] = node.confidence
+                        _w = stance_edge_weight(node.confidence)
+                        for e in self.kg.edges:
+                            if e.src == SELF_ID and e.dst == sid:
+                                e.weight = _w
+                        logger.info(
+                            f"[SelfModel] {tag}先验升档: {sid} "
+                            f"conf {_old:.2f}→{node.confidence:.2f} "
+                            f"(edge→{_w})，无证据期设计先验调整")
+                    out["skipped"].append(sid)
+                    continue
+                _ex = {"type": node_type,
+                       "content": seed["content"],
+                       "source": "designer_seed",
+                       "prior": dict(prior),
+                       "evidence_pos": 0,
+                       "evidence_neg": 0,
+                       "topic_votes": {},
+                       "evidence_refs": [],
+                       "evidence_count": 0,
+                       "confidence": conf0,
+                       "first_observed": now_str(),
+                       "last_reinforced": now_str()}
+                if node_type == "voice_predisposition":
+                    # 先天性向携带"音色范例"（原创节奏短句，非记忆、非歌词）
+                    _ex["exemplars"] = [str(x) for x in
+                                        (seed.get("exemplars") or [])]
+                node = Node(
+                    id=sid, weight=0.5, label="declarative-semantic",
+                    graph_space="self", confidence=conf0,
+                    extra_attrs=_ex)
+                self.kg.add_node(node)
+                self.kg.add_edge(Edge(
+                    src=SELF_ID, dst=sid, relation=relation,
+                    weight=stance_edge_weight(conf0),
+                    relation_category="cognitive_relation"))
+                out["created"].append(sid)
+                logger.info(
+                    f"[SelfModel] {tag}播种: {sid} conf={conf0} "
+                    f"(designer_seed, prior={prior})")
+
+        _seed_group(STANCE_SEEDS, STANCE_PRIOR, "belief",
+                    REL_BELIEF, "立场")
+        _seed_group(VOICE_SEEDS, VOICE_PRIOR, "voice_predisposition",
+                    "具有", "音色")
         return out
 
     def update_user_relationship(self, updates: dict) -> bool:

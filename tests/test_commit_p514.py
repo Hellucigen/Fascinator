@@ -32,10 +32,11 @@ kg.save = lambda *a, **k: None
 updater = SM.SelfMemoryUpdater(kg, {})
 
 out1 = updater.ensure_seed_personality()
-check("1a 首次播种创建 6 个立场", len(out1.get("created") or []) == 6,
-      str(out1))
-check("1b 六个种子 id 完整", sorted(out1["created"]) == sorted(
-    s["id"] for s in PS.STANCE_SEEDS))
+_TOTAL_SEEDS = len(PS.STANCE_SEEDS) + len(PS.VOICE_SEEDS)
+check("1a 首次播种创建 立场+音色 全部种子",
+      len(out1.get("created") or []) == _TOTAL_SEEDS, str(out1))
+check("1b 立场 id 全部在 created 中",
+      all(s["id"] in (out1["created"]) for s in PS.STANCE_SEEDS))
 check("1c 全部保留：问退路/亲近记忆均已播种（S2b 转正）",
       kg.get_node("立场: 问之前给退路") is not None
       and kg.get_node("立场: 亲近是记得来的") is not None)
@@ -63,7 +64,7 @@ _la_before = str(n0.last_access)
 _edges_before = sum(1 for e in kg.edges if e.dst == "立场: 一次说一件事")
 out2 = updater.ensure_seed_personality()
 check("2a 二次播种全部 skipped", len(out2.get("created") or []) == 0
-      and len(out2.get("skipped") or []) == len(PS.STANCE_SEEDS))
+      and len(out2.get("skipped") or []) == _TOTAL_SEEDS)
 check("2b 二次播种不触碰节点（activation/last_access 不变）",
       abs(float(n0.activation) - _act_before) < 1e-12
       and str(n0.last_access) == _la_before)
@@ -319,6 +320,51 @@ check("12d 低压提问：想问的冲动自带退路（唯一标记，非立场
 _nlp = CC.render_cognitive_state(kg, ci=ci_fake, stance={
     "one_thing": 0.9, "low_pressure_inquiry": False})
 check("12e 关闭时不注入低压句（可关）", "他这次不接也没关系" not in _nlp)
+
+# ══ 13. P5.14 语气桥：先天性向节点（非记忆、非歌词）+ 范例入材料 ══════
+vh = kg.get_node("语气: 平静温和")
+check("13a 音色节点入库且 source=designer_seed/type=voice_predisposition",
+      vh is not None and vh.extra_attrs.get("source") == "designer_seed"
+      and vh.extra_attrs.get("type") == "voice_predisposition")
+check("13b 音色节点与真实历史分离：evidence_count=0 + exemplars 非空",
+      vh.extra_attrs.get("evidence_count") == 0
+      and len(vh.extra_attrs.get("exemplars") or []) >= 2)
+check("13c 四粒音色种子全部播种",
+      all(kg.get_node(i) is not None for i in (
+          "语气: 平静温和", "语气: 留白与迟疑",
+          "语气: 轻应和不催促", "语气: 亲近但有分寸")))
+check("13d 范例是短节奏句（≤12字，非完整话题句，防照搬）",
+      all(len(x) <= 12 for x in vh.extra_attrs["exemplars"]))
+check("13e Self→音色 具有 边权=f(0.85)=0.725", any(
+    e.src == "Self" and e.dst == "语气: 平静温和"
+    and abs(float(e.weight) - 0.725) < 1e-6 for e in kg.edges))
+
+# _voice_readout 取热音色的范例
+vh.activation = 0.9
+kg.get_node("语气: 留白与迟疑").activation = 0.8
+host._voice_readout = types.MethodType(
+    CC.ContinuousCognition._voice_readout, host)
+_vl = host._voice_readout()
+check("13f 热音色→读出范例（≤5、去重、含短句）",
+      0 < len(_vl) <= 5 and "……也挺好的。" in _vl
+      and len(_vl) == len(set("".join(x.split()) for x in _vl)))
+kg.get_node("语气: 平静温和").activation = 0.1
+kg.get_node("语气: 留白与迟疑").activation = 0.1
+kg.get_node("语气: 轻应和不催促").activation = 0.1
+kg.get_node("语气: 亲近但有分寸").activation = 0.1
+check("13g 冷音色→读出不注入（零旁路）", host._voice_readout() == [])
+
+# 渲染入材料：有 voice_lines 出现该段、无则不出现
+_m = CC.render_cognitive_state(kg, ci=ci_fake, stance={
+    "one_thing": 0.9}, voice_lines=["……也挺好的。", "不急，慢慢来。"])
+check("13h 范例注入'她说话的样子'段", "她说话的样子" in _m
+      and "……也挺好的。" in _m)
+_m0 = CC.render_cognitive_state(kg, ci=ci_fake, stance={"one_thing": 0.9})
+check("13i 不传范例则该段不出现（可关）", "她说话的样子" not in _m0)
+check("13j 开关 voice_bridge_enabled 在 _express 门控",
+      "voice_bridge_enabled" in cc_src
+      and "voice_bridge_enabled" in
+      cc_src.rsplit("def _express", 1)[1][:3500])
 
 print(f"\n{'ALL PASS' if not FAIL else 'FAILURES: ' + repr(FAIL)}")
 sys.exit(1 if FAIL else 0)
