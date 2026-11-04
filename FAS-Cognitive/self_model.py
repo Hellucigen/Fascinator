@@ -326,6 +326,16 @@ class SelfGraphManager:
                             f"[SelfModel] {tag}先验升档: {sid} "
                             f"conf {_old:.2f}→{node.confidence:.2f} "
                             f"(edge→{_w})，无证据期设计先验调整")
+                    # 无证据期同步范例文本（设计迭代，非她的记忆；有证据后不动）
+                    if (node_type == "voice_predisposition"
+                            and str(_ea.get("source") or "") == "designer_seed"
+                            and not _ea.get("evidence_pos")
+                            and not _ea.get("evidence_neg")
+                            and seed.get("exemplars") is not None
+                            and _ea.get("exemplars") != seed["exemplars"]):
+                        _ea["exemplars"] = [str(x) for x in seed["exemplars"]]
+                        logger.info(
+                            f"[SelfModel] 音色范例同步: {sid}（无证据期设计更新）")
                     out["skipped"].append(sid)
                     continue
                 _ex = {"type": node_type,
