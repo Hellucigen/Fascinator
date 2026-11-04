@@ -61,6 +61,27 @@ def _val(x):
     return x.get("value") if isinstance(x, dict) and "source" in x else x
 
 
+# ── 主体事实与认识状态渲染（P5.17 S2，被动/主动共用）──────────
+def render_self_facts(facts) -> str:
+    """把 derive_self_facts 的元组列表渲染成给语言层的精简事实块。
+    只在与问题相关时有内容才成块；给的是"可核对的事实+认识状态"，
+    不是措辞指令——不要求模型照抄，保留推测/想象/自然表达空间。"""
+    if not facts:
+        return ""
+    lines = ["【关于我自己的事实（生成前须知，不是要照念的话）】"]
+    for f in facts:
+        if not isinstance(f, dict):
+            continue
+        sub = f.get("subject", "?")
+        cat = f.get("category", "?")
+        st = f.get("status", "?")
+        txt = str(f.get("text", "")).strip()
+        if not txt:
+            continue
+        lines.append("- [%s|%s|%s] %s" % (sub, cat, st, txt))
+    return "\n".join(lines) if len(lines) > 1 else ""
+
+
 # ── 证据状态归一化（§三 evidence：计划≠事实）─────────────
 
 # 动作结果状态：这是给语言层的硬事实，不是措辞
@@ -394,6 +415,7 @@ def compile_for_language(ctx: dict, *, path: str = "L2",
     if path == "L1":
         return _strip({
             "path": "L1",
+            "self_facts": render_self_facts(ctx.get("self_facts") or []),
             "decision": {
                 "should_respond": decision.get("should_respond", True),
                 "response_mode": decision.get("response_mode"),
@@ -423,6 +445,7 @@ def compile_for_language(ctx: dict, *, path: str = "L2",
 
     # ── L2：与旧 _cog_ctx 键完全兼容 + decision/evidence 升级 ──
     compiled = {
+        "self_facts": render_self_facts(ctx.get("self_facts") or []),
         "mode": state.get("mode"),
         "demand": state.get("demand"),
         "attention_context": _val(state.get("attention")) or {},

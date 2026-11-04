@@ -62,13 +62,13 @@ from graph_model import KnowledgeGraph, Node, Edge, is_cognitive_visible, now_st
 from diffusion_engine import DiffusionEngine
 from nlp_processor import NLPProcessor
 from config import DEFAULT_CONFIG
-from knowledge_pack_manager import KnowledgePackManager, get_pack_manager
+from knowledge_pack_manager import get_pack_manager
 from self_graph import (
     set_preference, adjust_preference,
     inject_emotion, get_current_emotion, get_preferences,
-    set_goal, get_goals, connect_experience_to_self,
+    set_goal, get_goals,
     add_experience, self_diffusion_for_answer, get_self_state,
-    decay_preferences, get_self_model_summary, get_self_model_audit
+    get_self_model_summary, get_self_model_audit
 )
 from graph_evolution_log import get_evolution_log
 from llm_provider import ollama_enabled
@@ -81,7 +81,10 @@ from narrative_trigger import narrative_score  # 事件结构化叙事触发
 from cognition_modes import (  # LLM 参与模式：认知需求→预算→注意力上下文
     BudgetManager, attention_context,
     MODE0_GRAPH_ONLY, MODE1_LANGUAGE, MODE2_INTERPRET, MODE3_REASON,
-    MODE4_REFLECT, MODE5_DEEP, MODE_COST)
+    # MODE4_REFLECT / MODE5_DEEP / MODE_COST 原先也在此导入，但全仓没有任何
+    # 调用点（深度模式"只有定义、没有产出者"，见 COGNITIVE_MODULE_STATUS.md）。
+    # 2026-11-04 移除死导入；将来要接深度模式，从这里重新引入即可。
+    )
 from temporal_awareness import (  # 时间感知锚定
     ground as time_ground, link_event_to_bucket, ensure_bucket_nodes)
 from dialogue_decision import (  # 对话行为层：交流决策
@@ -96,13 +99,13 @@ from actions.action_engine import ActionSelector  # Phase 4 MVP: Action System
 from compound_phrase_handler import CompoundPhraseHandler  # Phase 2: Compound Phrase Handling
 
 # ── Ear 听觉感知模块 ──────────────────────────────────────
-from ear.ear_processor import EarProcessor, get_ear_processor
+from ear.ear_processor import get_ear_processor
 
 # ── Vision 视觉感知模块 ───────────────────────────────────
-from vision.vision_processor import VisionProcessor, get_vision_processor
+from vision.vision_processor import get_vision_processor
 
 # ── Action 动作注册表 ─────────────────────────────────────
-from Action import discover_actions, list_actions, get_action_func
+from action_registry import discover_actions, list_actions
 
 # =========================================================
 # 日志
@@ -2275,7 +2278,6 @@ _wire_bridge_liveness()
 # （前端"自主日志"面板可见）。/api/autonomy/mode 可随时 on/off。
 from autonomy import AutonomousLoop
 from minecraft.embodiment import MinecraftEmbodiment
-from minecraft.reflex import parse_reflex_command
 
 autonomy = AutonomousLoop(
     kg=kg, engine=engine, config=config, regulation=regulation,
@@ -2320,7 +2322,7 @@ cc.internal_state = internal_state   # Phase 2+ 的需求/奖励更新挂在既�
 # outcome → RewardEvent → 激素释放(internal_state) → 学习调制 → disposition。
 # reward.py 不落文件、不写图：它只是 internal_state 奖赏接口的第一个真实
 # 消费者 + disposition 学习率的计算者。长期人格仍只写 self 图。
-from reward import (RewardSystem, classify_self_outcome)
+from reward import (RewardSystem)
 
 reward_system = RewardSystem(internal_state=internal_state, config=config)
 autonomy.reward_system = reward_system   # 自主行动结果经奖赏层形成自我证据
@@ -2376,7 +2378,7 @@ logger.info("[Experience] 经验时间轴已装配（事件级、去重合并、
 # 当前动作承诺 + 优先级中断 + 目标队列 + 因果记录。
 # ActionNode 从这里进 Skill Library（minecraft.embodiment → skills/）。
 from action_system import ActionManager
-from action_intents import l1_to_action, intention_to_action, reflex_to_action
+from action_intents import l1_to_action, intention_to_action
 from action_resolver import (resolve_minecraft_intent, resolve_turn_intents,
                              intent_to_minecraft_flow, describe_intent)
 # Cognitive Context（认知上下文重构 2026-09-20）：七分区构建 + L1/L2 编译
@@ -3029,6 +3031,11 @@ try:
     cap_registry.sync_all_to_graph()
 except Exception as _crs:
     logger.debug(f"[CapabilityRegistry] 图同步跳过: {_crs}")
+# P5.17 S1a：主体属性根事实（has_physical_body=impossible 等），幂等
+try:
+    cap_registry.ensure_self_attributes()
+except Exception as _csa:
+    logger.debug(f"[CapabilityRegistry] 主体属性登记跳过: {_csa}")
 logger.info(f"[Capability] 能力注册表已初始化 ({len(cap_registry.list_all())} 项能力)")
 
 # 保存能力节点到运行时图谱
@@ -6482,6 +6489,14 @@ def process_nlp():
             logger.warning(f"[CognitiveContext] 回合构建失败（语言层降级为无上下文）: {_cce}")
             _cog_full = {}
 
+        # P5.17 S2：主体事实与认识状态（被动 L1/L2 与主动共用 cc.derive_self_facts）
+        try:
+            _cog_full["self_facts"] = cc.derive_self_facts(
+                text, (parsed.get("nodes") or [])[:6])
+        except Exception as _dsf:
+            logger.debug(f"[SelfFacts] 派生跳过: {_dsf}")
+            _cog_full["self_facts"] = []
+
         # -------------------------------------------------
         # 2b. 生成 LLM 回答（基于激活扩散后的 Top-K 认知焦点）
         # -------------------------------------------------
@@ -7500,7 +7515,6 @@ def approve_memory():
             return jsonify({"error": "缺少知识图谱草稿"}), 400
 
         kg = engine.kg
-        import time
         added = {"nodes": 0, "edges": 0}
         skipped = []
 
@@ -9817,8 +9831,10 @@ def autonomy_goals_delete(index):
             return jsonify({"error": f"目标索引越界: {index}"}), 404
         goals.pop(index)
         autonomy.clear_goals()
-        for g in goals:
-            autonomy.add_goal({k: v for k, v in g.items() if k != "created"})
+        # 变量名用 goal 而非 g：`g` 是 flask 的请求上下文全局，此处遮蔽虽暂未
+        # 影响（本函数没用到 flask.g），但同文件任何后续插入都会踩坑。
+        for goal in goals:
+            autonomy.add_goal({k: v for k, v in goal.items() if k != "created"})
         return jsonify({"success": True, "goals": autonomy.goals()})
     except Exception as e:
         return jsonify({"error": str(e)}), 500
@@ -10683,9 +10699,6 @@ def chat_log_clear():
 
 @app.route("/api/search", methods=["GET"])
 def search_graph():
-
-    import re
-
     q = request.args.get("q", "").strip()
     if not q:
         return jsonify({"nodes": [], "edges": []})

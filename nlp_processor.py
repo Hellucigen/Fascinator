@@ -48,19 +48,43 @@ SYSTEM_PROMPT = NLP_PARSE  # Architecture Refactor 0.1: 统一模板
 def _capture_prompt(branch: str, system: str, user: str) -> None:
     """原始 prompt 逐字捕获（2026-10-16 观测缺口补账）：真实回合发出的
     system+user 全文落盘 logs/prompt_capture.jsonl——"她到底看到了什么"
-    从此不必由模板推断。失败容忍：观测绝不反压回答。"""
+    从此不必由模板推断。失败容忍：观测绝不反压回答。
+
+    轮转（2026-11-04 补）：本函数原先用裸 `open(..., "a")` 追加，**绕过了
+    fas_log 的 RotatingFileHandler**，于是这个文件只涨不轮——审计实测单文件
+    175MB 明文 prompt。现复用 fas_log._ST 的 max_bytes/backup 两个旋钮
+    （config: log_rotated_mb / log_keep_files），命名沿用仓库既有约定
+    `xxx.jsonl.N`（.gitignore 里 `logs/*.jsonl.[0-9]*` 早已为它留位）。
+    环境变量 FAS_PROMPT_CAPTURE=0/off 可整体关闭捕获。
+    """
     try:
         import json as _j
         import os as _os
         import time as _t
+        if str(_os.environ.get("FAS_PROMPT_CAPTURE", "1")).strip().lower() in (
+                "0", "off", "false", "no", "关"):
+            return
+        max_bytes, keep = 32 * 1024 * 1024, 3
         try:
             import fas_log
-            d = getattr(getattr(fas_log, "_ST", None), "log_dir", "logs")
+            st = getattr(fas_log, "_ST", None)
+            d = getattr(st, "log_dir", "logs") or "logs"
+            max_bytes = int(getattr(st, "max_bytes", max_bytes) or max_bytes)
+            keep = int(getattr(st, "backup", keep) or keep)
         except Exception:                                # noqa: BLE001
             d = "logs"
         _os.makedirs(d, exist_ok=True)
-        with open(_os.path.join(d, "prompt_capture.jsonl"), "a",
-                  encoding="utf-8") as f:
+        path = _os.path.join(d, "prompt_capture.jsonl")
+        try:                                             # 轮转：满了就滚 .1
+            if _os.path.getsize(path) >= max_bytes:
+                for i in range(max(1, keep) - 1, 0, -1):
+                    src, dst = f"{path}.{i}", f"{path}.{i + 1}"
+                    if _os.path.exists(src):
+                        _os.replace(src, dst)
+                _os.replace(path, f"{path}.1")
+        except OSError:
+            pass
+        with open(path, "a", encoding="utf-8") as f:
             f.write(_j.dumps({"ts": _t.strftime("%Y-%m-%d %H:%M:%S"),
                               "branch": branch, "system": system,
                               "user": user}, ensure_ascii=False) + "\n")
@@ -682,6 +706,10 @@ class NLPProcessor:
                                         render_action_evidence, EV_NONE)
         cog = cognitive_context or {}
         blocks = []
+        # P5.17 S2：主体事实与认识状态（与 L2/主动同源，派生自现有真源）
+        _sf = cog.get("self_facts")
+        if _sf:
+            blocks.append(_sf)
         ev = action_result or {}
         if ev and not ev.get("status"):
             ev = classify_action_evidence(ev, source="turn:l1")
@@ -1505,6 +1533,10 @@ class NLPProcessor:
             # ── 时间轴事实（2026-10-30）：真实行动记录，回答"什么时候/
             #    上次干嘛"唯一的时间锚。没有这段，语言层只能拿节点"生于"
             #    日期猜时间（"前天/第三幕"编造实锤）──
+            # P5.17 S2：主体事实与认识状态（与 L1/主动同源，派生自现有真源）
+            _sf = cognitive_context.get("self_facts")
+            if _sf:
+                cog_str += "\n" + str(_sf) + "\n"
             _facts = cognitive_context.get("recent_facts") or []
             if _facts:
                 cog_str += f"""
@@ -1666,6 +1698,11 @@ class NLPProcessor:
             return f"[回答生成失败: {e}]"
 
     def _sanitize_expand_result(self, raw_data: Any) -> Dict[str, Any]:
+        # graph_schema 沿用函数内延迟导入（避免模块加载期依赖），但只在函数
+        # 入口导一次：原先两个循环体里各写一遍 `import graph_schema as _gs_rel`，
+        # pyflakes 报 "import '_gs_rel' shadowed by loop variable"，且每个边都要
+        # 走一次 import 语句。2026-11-04 收口到此处。
+        import graph_schema as _gs_rel
         result = {
             "nodes": [],
             "edges": [],
@@ -1700,7 +1737,6 @@ class NLPProcessor:
                 src = str(e.get("src", e.get("from", e.get("source", "")))).strip()
                 dst = str(e.get("dst", e.get("to", e.get("target", "")))).strip()
                 rel = str(e.get("type", e.get("relation", e.get("predicate", "关联")))).strip() or "关联"
-                import graph_schema as _gs_rel
                 rel = _gs_rel.normalize_relation(rel)
                 w = e.get("weight", 0.5)
                 try:
@@ -1759,7 +1795,6 @@ class NLPProcessor:
                 src = str(it.get("src", "")).strip()
                 dst = str(it.get("dst", "")).strip()
                 rel = str(it.get("type", it.get("relation", ""))).strip()
-                import graph_schema as _gs_rel
                 rel = _gs_rel.normalize_relation(rel) if rel else rel
                 if not (src and dst and rel):
                     continue

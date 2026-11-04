@@ -593,7 +593,10 @@ class ContinuousCognition:
         # （'用户'常与真事件共激活，全部剔除会掐掉话源——15:27 实锤：
         # 纯剔除后 basis_pool 长期为空，她整晚零意图）。规则：basis 里
         # 除身份外必须有至少一个真概念，否则该拍不形成（decay 照常）。
-        _IDENTITY = {"用户", "Fascinator", "Haru", "Self"}
+        # 身份枢纽集合见模块级 _IDENTITY_HUBS（第 32 行），过滤在 _form_intention
+        # 出口处执行（见 `all(b in _IDENTITY_HUBS for b in basis)`）。
+        # 2026-11-04 删：此处曾有一份同内容的局部 _IDENTITY，全程未被读取
+        # ——重构后遗留的死变量，只会让读者误以为本方法内也做了过滤。
         # 结构脚手架（2026-10-25 深夜实锤：时点锚 label=infrastructure，
         # 扩散点亮后不衰减（引擎对 infrastructure 跳过衰减），0.68×15+
         # 个占满 topk 中后段，把 0.3 的情景内容全部挤出 width 窗——
@@ -2807,6 +2810,190 @@ class ContinuousCognition:
         except Exception:                             # noqa: BLE001
             return []
 
+    def derive_self_facts(self, question, parsed_nodes=None, limit=8) -> list:
+        """P5.17 S1b：按当前问题派生"与 Haru 相关的主体事实 + 认识状态"。
+
+        只读现有源（能力节点 / 行动账本 / 用户语料 / 知识偏好 / 假设），
+        不写任何存储、不改图谱/账本。每条事实带
+        {text, subject, category, status, source, time, phase}。
+        纪律（P5.16 §4）：
+          · 不把 activation 当 confidence；
+          · 不把 preference/hypothesis/knowledge 升成 experience；
+          · 不把用户经历归给 Haru（subject 恒 user）；
+          · 无行动记录 → unknown，绝不 known_false（没记录≠没发生）；
+          · 依赖身体的动作由 has_physical_body(impossible) 派生 not_applicable，
+            不靠逐个动作词黑名单。
+        被动（app.py）与主动（_express）共享此函数——一份实现两路用。"""
+        q = str(question or "")
+        qgrams = _content_grams(q)
+        for pn in (parsed_nodes or []):
+            qgrams |= _content_grams(str(pn))
+        quni = {c for c in q if '一' <= c <= '鿿'
+                and c not in _GENERIC_GRAM_CHARS}
+        for pn in (parsed_nodes or []):
+            quni |= {c for c in str(pn) if '一' <= c <= '鿿'
+                     and c not in _GENERIC_GRAM_CHARS}
+        if not qgrams and not quni:
+            return []
+
+        def _rel(text):
+            t = str(text)
+            tg = _grams(t)
+            if tg and qgrams:
+                ov = len(qgrams & tg) / max(1, len(qgrams))
+                if ov >= 0.2:
+                    return ov
+            # 单字兜底：短问句剥完二元组可能什么都不剩（"吃"是单字）
+            tc = {c for c in t if '一' <= c <= '鿿'
+                  and c not in _GENERIC_GRAM_CHARS}
+            if quni and tc:
+                return len(quni & tc) / max(1, len(quni))
+            return 0.0
+
+        out, seen = [], []
+
+        def push(text, subject, category, status, source, time="", phase=""):
+            key = "".join(str(text).split())
+            if not text or key in seen or len(out) >= limit:
+                return
+            seen.append(key)
+            out.append({"text": str(text)[:160], "subject": subject,
+                        "category": category, "status": status, "source": source,
+                        "time": time, "phase": phase})
+
+        # ① 主体属性/能力（图内 type=capability，含 has_physical_body）
+        try:
+            with self.kg._lock:
+                caps = [n for n in self.kg.nodes.values()
+                        if str((n.extra_attrs or {}).get("type") or "")
+                        == "capability"]
+            for n in caps:
+                ea = n.extra_attrs or {}
+                hay = " ".join([str(n.id), str(ea.get("description") or ""),
+                                " ".join(str(a) for a in (ea.get("aliases") or []))])
+                if _rel(hay) >= 0.2:
+                    st = str(ea.get("status") or "")
+                    push("能力『%s』状态=%s：%s" % (
+                        ea.get("name") or n.id, st, ea.get("description") or ""),
+                        "self", "capability",
+                        "not_applicable" if st == "impossible" else "known_true",
+                        "capability_registry")
+        except Exception:                             # noqa: BLE001
+            pass
+
+        # ② 行动账本（真实经历，subject=self）—— 尊重问题的时间范围
+        #    （P5.15 §4.2 时间状态：今天/昨天/刚才；14:11 实锤：旧记录被
+        #    答成"今天玩了"——范围内无记录时绝不把更早的冒充成今天）
+        import time as _tt
+        import re as _r2
+        _qscope = ""
+        for _w, _lab in (("今天", "today"), ("今日", "today"),
+                         ("昨天", "yesterday"), ("前天", "daybefore"),
+                         ("刚才", "recent"), ("刚刚", "recent")):
+            if _w in q:
+                _qscope = _lab
+                break
+        _now = _tt.localtime()
+
+        def _ln_scope_hit(ln):
+            m = _r2.search(r"(\d{1,2})-(\d{1,2})", str(ln))
+            if not m or not _qscope:
+                return True                 # 无日期/无范围词：不武断排除
+            mo, dy = int(m.group(1)), int(m.group(2))
+            _off = {"today": 0, "yesterday": 1, "daybefore": 2}.get(_qscope)
+            if _off is None:
+                return True                 # recent：不按日过滤
+            t = _tt.localtime(_tt.time() - _off * 86400)
+            return mo == t.tm_mon and dy == t.tm_mday
+
+        act_hit = False
+        act_earlier = None
+        try:
+            for ln in self._action_truth_lines():
+                if _rel(ln) < 0.25:
+                    continue
+                if not _ln_scope_hit(ln):
+                    if act_earlier is None:
+                        act_earlier = ln
+                    continue
+                push("行动记录：%s" % ln, "self", "experience",
+                     "known_true", "action_ledger")
+                act_hit = True
+                if len(out) >= limit:
+                    break
+        except Exception:                             # noqa: BLE001
+            pass
+        # 有时间范围、范围内无记录、但有更早记录 → unknown（旧记录≠今天）
+        if _qscope and not act_hit and act_earlier is not None:
+            _wlab = {"today": "今天", "yesterday": "昨天",
+                     "daybefore": "前天", "recent": "刚才"}.get(_qscope, "该时段")
+            push("『%s』没有相关行动记录；最近一次是更早的（%s）——"
+                 "不能把更早的当成%s做过" % (_wlab, str(act_earlier)[:16], _wlab),
+                 "self", "experience", "unknown", "action_ledger")
+
+        # ③ 用户语料（用户经历，subject=user，绝不归 self）
+        try:
+            if self.chat_log:
+                for e in (self.chat_log.recent(n=200) or []):
+                    ui = str((e or {}).get("user_input") or "")
+                    if not ui or ui.startswith(("(主动)", "(FAS")):
+                        continue
+                    if _rel(ui) >= 0.3:
+                        push("用户说过：%s" % ui, "user", "user_report",
+                             "known_true", "chat_log")
+                        if len(out) >= limit:
+                            break
+        except Exception:                             # noqa: BLE001
+            pass
+
+        # ④ 知识/偏好/假设（语义命中，绝不标成 experience）
+        try:
+            emb = getattr(self, "_emb_mgr", None)
+            cand = []
+            if emb is not None and emb.ready():
+                for h in emb.search(q, top_k=8, min_similarity=0.4):
+                    n = self.kg.nodes.get(h.get("node_id"))
+                    if n is not None:
+                        cand.append(n)
+            else:
+                # emb 未就绪：图内扫描（限 declarative/preference/belief/hypothesis）
+                with self.kg._lock:
+                    for n in self.kg.nodes.values():
+                        ea0 = n.extra_attrs or {}
+                        ty0 = str(ea0.get("type") or "")
+                        if ty0 in ("preference", "belief", "hypothesis") or \
+                                str(n.label or "").startswith("declarative"):
+                            if _rel(f"{n.id} {ea0.get('text') or ''}") >= 0.3:
+                                cand.append(n)
+            for n in cand:
+                ea = n.extra_attrs or {}
+                ty = str(ea.get("type") or "")
+                if ty == "capability":
+                    continue                          # ① 已处理
+                txt = str(ea.get("text") or ea.get("content") or n.id)
+                if ty == "hypothesis":
+                    push("待验证联想：%s" % txt, "self", "hypothesis",
+                         "hypothesis", "graph")
+                elif ty in ("preference", "belief"):
+                    push("我知道/感兴趣的：%s（≠我做过）" % txt, "self",
+                         "knowledge", "known_true", "self_model")
+                elif str(n.label or "").startswith("declarative"):
+                    push("我知道的：%s（知识，非亲身经历）" % txt, "self",
+                         "knowledge", "known_true", "graph")
+                if len(out) >= limit:
+                    break
+        except Exception:                             # noqa: BLE001
+            pass
+
+        # ⑤ 有相关兴趣/知识命中、却无行动记录 → 补一条 unknown（非 known_false）
+        has_interest = any(f["category"] == "knowledge" for f in out)
+        if not act_hit and has_interest:
+            push("对相关话题我有兴趣/了解，但没有'做过'的行动记录——"
+                 "兴趣≠经历：可如实说没记录、可推测，但别当成做过",
+                 "self", "experience", "unknown", "action_ledger")
+
+        return out
+
     def _user_truth_lines(self, lookback_s: float = None) -> list:
         """用户真实说过的原话（近 lookback 窗）。主动话语与系统占位不算。"""
         if not self.chat_log:
@@ -2988,6 +3175,15 @@ class ContinuousCognition:
             _voice_lines = _vf_fn() if callable(_vf_fn) else []
         else:
             _voice_lines = []
+        # P5.17 S2：主体事实与认识状态（主动与被动共用 derive_self_facts；
+        # 以本念头 basis 为"问题"检索，防止主动把兴趣/知识编成亲身经历）
+        try:
+            _basis = [str(b) for b in
+                      ((ci.extra_attrs or {}).get("basis") or [])][:6]
+            _self_facts = (self.derive_self_facts(" ".join(_basis), _basis)
+                           if _basis else [])
+        except Exception:                            # noqa: BLE001
+            _self_facts = []
         ctx = render_cognitive_state(self.kg, ci=ci,
                                      istate=getattr(self, "internal_state",
                                                     None),
@@ -2996,6 +3192,7 @@ class ContinuousCognition:
                                      life_events=self._life_events(),
                                      stance=_stance,
                                      voice_lines=_voice_lines,
+                                     self_facts=_self_facts,
                                      # 修法A(源头对齐)：grounded_voice 关心渲染
                                      include_body=not bool((self.config or {}).get(
                                          "grounded_voice", False)))
@@ -4093,7 +4290,8 @@ def _state_node_note(n) -> str:
 def render_cognitive_state(kg, ci=None, istate=None, said_recent=None,
                            budget=2400, now=None, raw_dialog=None,
                            life_events=None, include_body=True,
-                           stance=None, voice_lines=None) -> str:
+                           stance=None, voice_lines=None,
+                           self_facts=None) -> str:
     """当前认知状态切片：先给**真实记录**（近期对话原文 raw_dialog、
     实际发生的行动 life_events——谁做的、什么时候），再给图谱摘要
     （节点+性质标注+真实边）、内部状态、最近说过的话、时间。
@@ -4248,6 +4446,16 @@ def render_cognitive_state(kg, ci=None, istate=None, said_recent=None,
                 edges.append((s, str(e.relation), d,
                               round(float(e.weight or 0.0), 2)))
     out = []
+    # P5.17 S2：主体事实与认识状态（与被动 L1/L2 同源，派生自现有真源；
+    # 主动也拿到"我能不能/做没做过/用户说的/我知道的"，防把知识编成经历）
+    if self_facts:
+        try:
+            from cognitive_context import render_self_facts
+            _sfb = render_self_facts(self_facts)
+            if _sfb:
+                out.append(_sfb)
+        except Exception:                            # noqa: BLE001
+            pass
     _facts_header = ("【最近真实发生过的事（事实记录：谁做的、什么时候。"
                      "图谱节点只是它们的摘要，不能替代这里的事实；"
                      "这份记录是完整的——没写在这里的事就没有发生，"

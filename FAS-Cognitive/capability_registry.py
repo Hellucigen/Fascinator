@@ -39,8 +39,11 @@ CAPABILITY_STATUS = {
     "acquired":    "已获得 — 系统可以自主完成此能力",
     "partial":     "部分具备 — 系统可以在外部辅助下完成",
     "developing":  "发育中 — 正在建设此能力",
-    "missing":     "缺失 — 系统尚不具备此能力",
+    "missing":     "缺失 — 系统尚不具备此能力（但原则上可发育）",
     "external":    "外部依赖 — 此能力由外部提供（如 Development Companion）",
+    # P5.17 S1a：主体属性决定的"根本不可能"，与 missing（尚未具备、可发育）
+    # 严格区分——missing 是时间问题，impossible 是本体论问题。
+    "impossible":  "根本不可能 — 受主体属性限制，永远无法具备（区别于 missing）",
 }
 
 # ── 持久化路径 ────────────────────────────────────────────
@@ -231,6 +234,44 @@ class CapabilityRegistry:
                 del self._capabilities[capability_id]
                 self._save()
                 logger.info(f"[CapabilityRegistry] - 移除能力: {capability_id}")
+
+    # ── 主体属性（P5.17 S1a）──────────────────────────────
+    def ensure_self_attributes(self):
+        """登记 Haru 的主体属性事实（幂等，只读派生用，不改行为）。
+
+        设计（P5.16 §2）：不逐个枚举吃/喝/睡/触摸等动作黑名单，而是登记
+        **一条根主体属性** `has_physical_body=impossible`（category=bodily），
+        凡依赖物理身体的能力由它**派生**为不可能；同时如实登记"可经
+        屏幕/文字/音频接口感知与交互"（acquired）——有接口≠有身体。
+        impossible≠missing：前者是本体限制，后者是尚未发育。
+        description 含"身体/吃/喝/睡/触摸/移动"等词，供 FAISS 语义召回
+        （能力节点经 _sync_to_graph 进图→进索引），使"你刚吃了啥"能命中。"""
+        self.register(
+            capability_id="has_physical_body",
+            name="拥有物理身体",
+            description="我没有物理身体，因此不能执行依赖身体的动作——"
+                        "吃、喝、睡、触摸、拥抱、移动、尝味道、闻气味等都"
+                        "根本不可能（不是'还没学会'，是没有身体）。我能通过"
+                        "屏幕、文字、音频接口看/听/说/读写，但那不是身体。",
+            status="impossible",
+            category="bodily",
+            related_modules=["capability_registry.py"],
+            related_nodes=["Self"],
+            notes="P5.17 主体属性根节点；bodily 类能力由此派生为不可能",
+        )
+        self.register(
+            capability_id="interface_perception",
+            name="经接口感知与交互",
+            description="我可以通过屏幕观察、文字对话、音频输入输出，"
+                        "以及读写文件/执行系统动作来感知和交互——这些不"
+                        "需要物理身体，是我实际具备的通道。",
+            status="acquired",
+            category="interface",
+            related_modules=["capability_registry.py"],
+            related_nodes=["Self"],
+            notes="与 has_physical_body 对照：有接口≠有身体",
+        )
+
 
     # ── 图谱同步 ────────────────────────────────────────
 
