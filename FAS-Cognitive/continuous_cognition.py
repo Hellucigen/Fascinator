@@ -34,6 +34,14 @@ from graph_evolution_log import get_evolution_log
 
 logger = logging.getLogger(__name__)
 
+# P5.14 S2b：立场节点 id 单源（personality_seed 是唯一定义处；render 与
+# CC 类属性共用。导入失败=空集，重排与读数全部安全退化）
+try:
+    from personality_seed import STANCE_SEEDS as _PS_SEEDS
+    _STANCE_ID_SET = frozenset(s["id"] for s in _PS_SEEDS)
+except Exception:                                # noqa: BLE001
+    _STANCE_ID_SET = frozenset()
+
 # 状态常量
 ST_FORMING = "forming"
 ST_READY = "ready"          # 达到形成阈值；未达表达阈值即 WAIT
@@ -1473,19 +1481,23 @@ class ContinuousCognition:
                 return False                         # 找到内容节点 → 非纯枢纽
         return True
 
-    # P5.14 S2：四个种子立场的节点 id（personality_seed.py 播种）
-    _STANCE_IDS = ("立场: 一次说一件事", "立场: 情绪放在事情上说",
-                   "立场: 陪伴不等于一直说话", "立场: 对世界先看再说")
+    # P5.14 S2/S2b：立场节点 id 单源取自 personality_seed（防两处清单漂移）
+    try:
+        from personality_seed import STANCE_SEEDS as _SS
+        _STANCE_IDS = tuple(s["id"] for s in _SS)
+    except Exception:                            # noqa: BLE001
+        _STANCE_IDS = ()
 
     def _stance_readout(self, scene: str = "") -> dict:
         """人格立场读数（P5.14 S2，只读）。
 
-        四个种子立场经 Self→信念边被常态扩散点亮；此处读它们的当前激活，
-        换算成两路消费输入：材料组织（一次一件事/先看再说）与沉默先验
-        （陪伴不等于一直说话）。情境条件化按定稿采用读时场景缩放
-        （scene_for_ci 的场景即情境；情境节点稀疏时的既定回退）。
+        种子立场经 Self→信念边被常态扩散点亮；此处读它们的当前激活，
+        换算成材料组织（表达中心/先看再说/亲近记忆/提问低压）与
+        沉默先验的输入。情境条件化按定稿采用读时场景缩放。
         只读：不 touch、不写激活、不产生任何风格指令。"""
-        out = {"stances": {}, "one_thing": 0.0, "observe_first": False,
+        out = {"stances": {}, "one_thing": 0.0, "center_mode": False,
+               "observe_first": False, "soft_center": False,
+               "remember_closeness": False, "low_pressure_inquiry": False,
                "silence_prior": 0.0, "scene": scene}
         solo = scene != "闲聊延续"      # 独处（空闲随想/偶遇小事/未知）
         with self.kg._lock:
@@ -1498,11 +1510,18 @@ class ContinuousCognition:
         def _act(sid):
             return float(out["stances"].get(sid, 0.0) or 0.0)
 
-        _one = _act("立场: 一次说一件事") * (1.0 if solo else 0.4)
+        _one = _act("立场: 一次说一件事") * (1.0 if solo else 0.7)
         _obs = _act("立场: 对世界先看再说") * (0.8 if solo else 1.0)
-        _sil = _act("立场: 陪伴不等于一直说话") * (1.0 if solo else 0.3)
+        _sil = _act("立场: 陪伴不等于一直说话") * (1.0 if solo else 0.5)
+        _soft = _act("立场: 情绪放在事情上说") * (1.0 if solo else 0.8)
+        _rm = _act("立场: 亲近是记得来的")
+        _lp = _act("立场: 问之前给退路")
         out["one_thing"] = round(min(1.0, _one), 3)
-        out["observe_first"] = _obs >= 0.3
+        out["center_mode"] = _one >= 0.25
+        out["observe_first"] = _obs >= 0.25
+        out["soft_center"] = _soft >= 0.25
+        out["remember_closeness"] = _rm >= 0.25
+        out["low_pressure_inquiry"] = _lp >= 0.25
         out["silence_prior"] = round(min(0.1, 0.12 * _sil), 3)
         return out
 
@@ -4066,20 +4085,21 @@ def render_cognitive_state(kg, ci=None, istate=None, said_recent=None,
         if nid not in ids:
             ids.append(nid)
     ids = ids[:12]
-    # ── P5.14 S2：表达中心组织（"一次说一件事"/"对世界先看再说"）──
-    # 只**重排呈现顺序**，不增删节点：表达中心（含内容的最高热非枢纽
-    # 节点）与其内容行前置；外部观察类（browse/read/activities 等来源）
-    # 按"先看再说"随其后；自我空间前缀节点（能力_/反思_ 等）靠后——
-    # 立场冷时顺序与旧版逐字一致。LLM 在此切片内仍自由组织。
-    if isinstance(stance, dict) and (stance.get("one_thing") or 0) >= 0.3:
+    # ── P5.14 S2/S2b：表达中心组织（一次说一件事/先看再说/情绪挂事情/
+    # 亲近记忆）——只**重排呈现顺序**，不增删节点。中心=最高热内容节点
+    # （立场"情绪放在事情上说"热时排除纯情绪节点）；"亲近是记得来的"热
+    # 时与"用户"有边的节点紧随中心；"对世界先看再说"热时外部观察随行；
+    # 自我空间前缀节点（能力_/反思_ 等）靠后。立场全冷时顺序与旧版逐字
+    # 一致。LLM 在此切片内仍自由组织。
+    if isinstance(stance, dict) and (
+            stance.get("center_mode")
+            or (stance.get("one_thing") or 0) >= 0.25):
         try:
             from graph_expansion import SELF_SPACED_PREFIXES as _ssp
         except Exception:                        # noqa: BLE001
             _ssp = ()
         _hubs = {"用户", "Self", "Fascinator", "Haru"}
-        _stance_ids = set(("立场: 一次说一件事", "立场: 情绪放在事情上说",
-                           "立场: 陪伴不等于一直说话",
-                           "立场: 对世界先看再说"))
+        _stance_ids = _STANCE_ID_SET
         with kg._lock:
             def _content_of(nid):
                 n = kg.nodes.get(nid)
@@ -4098,20 +4118,42 @@ def render_cognitive_state(kg, ci=None, istate=None, said_recent=None,
                                              "narrative", "curiosity", "read",
                                              "mc")
 
+            def _is_emo(nid):
+                n = kg.nodes.get(nid)
+                return bool(n) and str(
+                    (n.extra_attrs or {}).get("type") or "") == "emotion"
+
+            _soft_c = bool(stance.get("soft_center"))
             _cand = [nid for nid in ids
                      if nid not in _hubs and nid not in _stance_ids
                      and _content_of(nid)
+                     and not (_soft_c and _is_emo(nid))
                      and not str(nid).startswith(_ssp)]
+            _adj = set()
+            if stance.get("remember_closeness"):
+                for e in kg.edges:
+                    if str(e.src) == "用户":
+                        _adj.add(str(e.dst))
+                    elif str(e.dst) == "用户":
+                        _adj.add(str(e.src))
             if _cand:
                 _center = _cand[0]
                 _rest = [nid for nid in ids if nid != _center]
-                _enc = [nid for nid in _rest
-                        if _is_enc(nid) and not str(nid).startswith(_ssp)]
                 _self_ref = [nid for nid in _rest
                              if str(nid).startswith(_ssp)]
-                _mid = [nid for nid in _rest
-                        if nid not in _enc and nid not in _self_ref]
-                ids = ([_center] + _enc + _mid + _self_ref)
+                _nonself = [nid for nid in _rest if nid not in _self_ref]
+                _adj_l = [nid for nid in _nonself if nid in _adj]
+                _enc = [nid for nid in _nonself
+                        if nid not in _adj_l and _is_enc(nid)]
+                _mid = [nid for nid in _nonself
+                        if nid not in _adj_l and nid not in _enc]
+                if _adj_l:
+                    _ordered = _adj_l + _enc + _mid
+                elif stance.get("observe_first"):
+                    _ordered = _enc + _mid
+                else:
+                    _ordered = _nonself
+                ids = [_center] + _ordered + _self_ref
                 ids = ids[:12]
     idset = set(ids)
     seg = []
@@ -4237,8 +4279,18 @@ def render_cognitive_state(kg, ci=None, istate=None, said_recent=None,
                     and not is_state_mirror(kg.nodes.get(str(b))))
                 act = round(float(ea.get("activation") or 0.0), 2)
                 if ty == "communication_intention":
-                    pending.append(f"- 有个想开口的冲动（关于 {bs or '…'}，"
-                                   f"强度 {act}，还没说）")
+                    # P5.14 S2b："问之前给退路"热时，提问类冲动的呈现
+                    # 自带"不回答也没关系"的事实陈述（她的自我认知行，
+                    # 非风格指令）
+                    if ((stance or {}).get("low_pressure_inquiry")
+                            and str(ea.get("reply_goal") or "")
+                            == "information_seeking"):
+                        pending.append(
+                            f"- 我有件事想问他（关于 {bs or '…'}，强度 "
+                            f"{act}——他这次不接也没关系）")
+                    else:
+                        pending.append(f"- 有个想开口的冲动（关于 {bs or '…'}，"
+                                       f"强度 {act}，还没说）")
                 else:
                     pending.append(f"- {ea.get('kind') or '探索'}类的念头正在酝酿"
                                    f"（基于 {bs or '…'}，强度 {act}）")

@@ -32,30 +32,30 @@ kg.save = lambda *a, **k: None
 updater = SM.SelfMemoryUpdater(kg, {})
 
 out1 = updater.ensure_seed_personality()
-check("1a 首次播种创建 4 个立场", len(out1.get("created") or []) == 4,
+check("1a 首次播种创建 6 个立场", len(out1.get("created") or []) == 6,
       str(out1))
-check("1b 四个种子 id 完整", sorted(out1["created"]) == sorted(
+check("1b 六个种子 id 完整", sorted(out1["created"]) == sorted(
     s["id"] for s in PS.STANCE_SEEDS))
-check("1c 暂缓种子不存在（问退路/亲近记忆）",
-      kg.get_node("立场: 问之前给退路") is None
-      and kg.get_node("立场: 亲近是记得来的") is None)
+check("1c 全部保留：问退路/亲近记忆均已播种（S2b 转正）",
+      kg.get_node("立场: 问之前给退路") is not None
+      and kg.get_node("立场: 亲近是记得来的") is not None)
 
 n0 = kg.get_node("立场: 一次说一件事")
 check("1d type=belief / source=designer_seed",
       n0.extra_attrs.get("type") == "belief"
       and n0.extra_attrs.get("source") == "designer_seed")
-check("1e prior={ess:16, conf:0.7} 且 evidence 归零",
+check("1e prior={ess:16, conf:0.85}（S2b）且 evidence 归零",
       n0.extra_attrs.get("prior", {}).get("ess") == 16.0
-      and n0.extra_attrs.get("prior", {}).get("conf") == 0.7
+      and n0.extra_attrs.get("prior", {}).get("conf") == 0.85
       and n0.extra_attrs.get("evidence_pos") == 0
       and n0.extra_attrs.get("evidence_neg") == 0
       and n0.extra_attrs.get("evidence_count") == 0)
-check("1f confidence=0.7（先验均值）",
-      abs(float(n0.confidence) - 0.7) < 1e-9
-      and abs(float(n0.extra_attrs.get("confidence")) - 0.7) < 1e-9)
-check("1g Self→立场 边权=映射(0.7)=0.65", any(
+check("1f confidence=0.85（先验均值）",
+      abs(float(n0.confidence) - 0.85) < 1e-9
+      and abs(float(n0.extra_attrs.get("confidence")) - 0.85) < 1e-9)
+check("1g Self→立场 边权=映射(0.85)=0.725", any(
     e.src == "Self" and e.dst == "立场: 一次说一件事"
-    and abs(float(e.weight) - 0.65) < 1e-6 for e in kg.edges))
+    and abs(float(e.weight) - 0.725) < 1e-6 for e in kg.edges))
 
 # 幂等：重复播种跳过且不触碰
 _act_before = float(n0.activation)
@@ -63,7 +63,7 @@ _la_before = str(n0.last_access)
 _edges_before = sum(1 for e in kg.edges if e.dst == "立场: 一次说一件事")
 out2 = updater.ensure_seed_personality()
 check("2a 二次播种全部 skipped", len(out2.get("created") or []) == 0
-      and len(out2.get("skipped") or []) == 4)
+      and len(out2.get("skipped") or []) == len(PS.STANCE_SEEDS))
 check("2b 二次播种不触碰节点（activation/last_access 不变）",
       abs(float(n0.activation) - _act_before) < 1e-12
       and str(n0.last_access) == _la_before)
@@ -98,10 +98,14 @@ _pos_tbl = [(0, 0.7), (1, 0.7176), (3, 0.7474), (5, 0.7714),
             (10, 0.8154), (20, 0.8675)]
 _neg_tbl = [(1, 0.6588), (3, 0.5895), (5, 0.5333), (10, 0.4308),
             (20, 0.3111)]
-check("5a 正向证据计算表", all(
-    abs(PS.stance_confidence(pos=n) - e) < 0.001 for n, e in _pos_tbl))
+check("5a 正向证据计算表（固定先验 0.7 基准）", all(
+    abs(PS.stance_confidence(pos=n, prior={"ess": 16.0, "conf": 0.7})
+        - e) < 0.001 for n, e in _pos_tbl))
 check("5b 反向证据计算表（20 次反证 → 0.311 逼近失效线）", all(
-    abs(PS.stance_confidence(neg=n) - e) < 0.001 for n, e in _neg_tbl))
+    abs(PS.stance_confidence(neg=n, prior={"ess": 16.0, "conf": 0.7})
+        - e) < 0.001 for n, e in _neg_tbl))
+check("5e S2b 默认先验=0.85：零证据即 0.85",
+      abs(PS.stance_confidence() - 0.85) < 1e-9)
 check("5c 失效线语义：conf<0.3 边权地板",
       PS.stance_edge_weight(0.29) == 0.3
       and PS.stance_edge_weight(0.31) > 0.3)
@@ -140,11 +144,16 @@ for sid in host._STANCE_IDS:
 ro_solo = host._stance_readout("空闲随想")
 ro_online = host._stance_readout("闲聊延续")
 check("7a 独处场景：一次一件事读数全额", ro_solo["one_thing"] >= 0.55)
-check("7b 用户在线场景：表达组织类立场减弱（×0.4）",
-      ro_online["one_thing"] < ro_solo["one_thing"] * 0.55)
+check("7b 用户在线场景：表达组织减弱但保留（×0.7，S2b 不再归零）",
+      ro_online["one_thing"] < ro_solo["one_thing"]
+      and ro_online["one_thing"] >= 0.25)
 check("7c 沉默先验封顶 ≤0.1 且独处>在线",
       ro_solo["silence_prior"] <= 0.1
-      and ro_solo["silence_prior"] >= ro_online["silence_prior"])
+      and ro_solo["silence_prior"] > ro_online["silence_prior"])
+check("7e S2b 新作用点随激活点亮",
+      ro_solo.get("soft_center") is True
+      and ro_solo.get("remember_closeness") is True
+      and ro_solo.get("low_pressure_inquiry") is True)
 check("7d 材料开关在 _express 门控（读数本身不承担开关语义）",
       "stance_material_enabled" in
       cc_src.rsplit("def _express", 1)[1][:2500])
@@ -262,6 +271,54 @@ check("11e 材料开关独立存在于 _express（与沉默开关互不依赖）
       "stance_material_enabled" in cc_src
       and cc_src.count("stance_material_enabled") >= 1
       and "stance_silence_enabled" in cc_src)
+
+# ══ 12. S2b 三新材料作用点 + 先验升档 ═══════════════════
+# 情绪排除中心：带正文的高热情绪节点，soft_center=True 时中心让给内容节点
+kg.add_node(Node(id="兴奋", weight=0.4, label="declarative-semantic",
+                 graph_space="semantic",
+                 extra_attrs={"type": "emotion", "text": "很兴奋想喊"}))
+kg.nodes["兴奋"].activation = 1.8          # 比水豚更热
+_sc = CC.render_cognitive_state(kg, ci=ci_fake, stance={
+    "one_thing": 0.9, "soft_center": True})
+_ns = [ln.strip()[2:12] for ln in _sc.splitlines()
+       if ln.strip().startswith("- ") and "〔" in ln]
+check("12a soft_center：情绪不作表达中心，水豚前置且兴奋仍在场",
+      _ns[0].startswith("水豚") and any("兴奋" in x for x in _ns))
+
+# 先验升档：evidence 空的 designer_seed 随先验上移；有证据后冻结
+kg2 = KnowledgeGraph(); kg2.save = lambda *a, **k: None
+u2 = SM.SelfMemoryUpdater(kg2, {})
+u2.ensure_seed_personality()
+sn = kg2.get_node("立场: 一次说一件事")
+sn.confidence = 0.7; sn.extra_attrs["confidence"] = 0.7
+sn.extra_attrs["prior"] = {"ess": 16.0, "conf": 0.7}
+for e in kg2.edges:
+    if e.src == "Self" and e.dst == "立场: 一次说一件事":
+        e.weight = 0.65
+u2.ensure_seed_personality()               # 无证据 → 升档到 0.85
+check("12b 无证据 designer_seed 先验升档 0.7→0.85 + 边权→0.725",
+      abs(float(sn.confidence) - 0.85) < 1e-9
+      and any(e.src == "Self" and e.dst == "立场: 一次说一件事"
+              and abs(float(e.weight) - 0.725) < 1e-6 for e in kg2.edges))
+sn.extra_attrs["evidence_pos"] = 3         # 引入证据
+sn.confidence = 0.66; sn.extra_attrs["confidence"] = 0.66
+u2.ensure_seed_personality()
+check("12c 有证据后升档路径永久关闭（经历优先于设计）",
+      abs(float(sn.confidence) - 0.66) < 1e-9)
+
+# 低压提问渲染：information_seeking CI + low_pressure_inquiry → 退路句
+inq = Node(id="CI_inq", weight=0.5, label="intention", graph_space="self",
+           extra_attrs={"type": "communication_intention", "status": "ready",
+                        "reply_goal": "information_seeking",
+                        "basis": ["水豚"], "activation": 0.9})
+kg.add_node(inq)
+_lp = CC.render_cognitive_state(kg, ci=ci_fake, stance={
+    "one_thing": 0.9, "low_pressure_inquiry": True})
+check("12d 低压提问：想问的冲动自带退路（唯一标记，非立场正文）",
+      "他这次不接也没关系" in _lp)
+_nlp = CC.render_cognitive_state(kg, ci=ci_fake, stance={
+    "one_thing": 0.9, "low_pressure_inquiry": False})
+check("12e 关闭时不注入低压句（可关）", "他这次不接也没关系" not in _nlp)
 
 print(f"\n{'ALL PASS' if not FAIL else 'FAILURES: ' + repr(FAIL)}")
 sys.exit(1 if FAIL else 0)

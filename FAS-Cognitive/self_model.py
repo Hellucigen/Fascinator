@@ -280,10 +280,11 @@ class SelfGraphManager:
         }
 
     def ensure_seed_personality(self) -> dict:
-        """P5.14 S1：初始人格立场幂等播种（designer_seed）。
+        """P5.14 S1/S2b：初始人格立场幂等播种（designer_seed）。
 
-        只补缺失节点/边；已存在的种子节点**完全不触碰**（不覆盖演化值、
-        不 touch、不重复建边）。本方法只写图谱——不接任何行为/学习入口
+        补缺失节点/边；已存在的节点不 touch、不重复建边。唯一例外：
+        无任何证据的 designer_seed 节点随设计先验升档（S2b），有证据后
+        此路径永久关闭。本方法只写图谱——不接任何行为/学习入口
         （S3 冻结），立场参与认知靠自身作为普通节点进入既有扩散。"""
         try:
             from personality_seed import (STANCE_SEEDS, STANCE_PRIOR,
@@ -297,7 +298,32 @@ class SelfGraphManager:
         conf0 = stance_confidence(0.0, 0.0, STANCE_PRIOR)
         for seed in STANCE_SEEDS:
             sid = seed["id"]
-            if self.kg.get_node(sid) is not None:
+            node = self.kg.get_node(sid)
+            if node is not None:
+                # P5.14 S2b：先验升档（designer_seed 且 evidence 全空时，
+                # prior/confidence/边权随当前 STANCE_PRIOR 上移）。一旦积累
+                # 了任何证据即冻结此路径——先验可被经历改写，不被设计
+                # 反复改写。
+                _ea = node.extra_attrs or {}
+                if (str(_ea.get("source") or "") == "designer_seed"
+                        and not _ea.get("evidence_pos")
+                        and not _ea.get("evidence_neg")
+                        and float(_ea.get("prior", {}).get(
+                            "conf", 0.0) or 0.0)
+                        < float(STANCE_PRIOR["conf"])):
+                    _old = float(node.confidence)
+                    _ea["prior"] = dict(STANCE_PRIOR)
+                    node.confidence = stance_confidence(0.0, 0.0,
+                                                        STANCE_PRIOR)
+                    _ea["confidence"] = node.confidence
+                    _w = stance_edge_weight(node.confidence)
+                    for e in self.kg.edges:
+                        if e.src == SELF_ID and e.dst == sid:
+                            e.weight = _w
+                    logger.info(
+                        f"[SelfModel] 种子先验升档: {sid} "
+                        f"conf {_old:.2f}→{node.confidence:.2f} "
+                        f"(edge→{_w})，无证据期设计先验调整")
                 out["skipped"].append(sid)
                 continue
             node = Node(
