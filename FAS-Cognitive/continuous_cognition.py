@@ -1564,16 +1564,21 @@ class ContinuousCognition:
                 if _a >= 0.25 and ea.get("exemplars"):
                     _hot.append((_a, [str(x) for x in ea["exemplars"]]))
         _hot.sort(key=lambda x: -x[0])
-        out, seen = [], set()
+        pool, seen = [], set()
         for _a, exs in _hot:
             for line in exs:
                 k = "".join(line.split())
                 if k and k not in seen:
                     seen.add(k)
-                    out.append(line)
-                if len(out) >= 5:
-                    return out
-        return out
+                    pool.append(line)
+        if not pool:
+            return []
+        # 时间轮换（分钟粒度、同分钟内稳定）：每次只喂池子的一个滑动子集，
+        # 防止反复看到同一批范例→逐字照搬。
+        _n = min(4, len(pool))
+        _off = int(time.time() // 60) % len(pool)
+        idx = [(_off + i) % len(pool) for i in range(_n)]
+        return [pool[j] for j in idx]
 
     def _motivation_present(self, axis: str):
         """动机轴：读现有场信号（drive.curiosity / drive.social），不新增机制。
@@ -4278,13 +4283,15 @@ def render_cognitive_state(kg, ci=None, istate=None, said_recent=None,
                    + "\n".join(f"- {s} -{r}-> {d}（权重 {w}）"
                                for s, r, d, w in edges[:20]))
     # ── P5.14 语气桥：她说话的样子（先天性向范例）──
-    # 这些短句来自 designer_seed 音色节点，不是她真说过的话、不是歌词、
-    # 不进 chat_log；只喂"那种感觉"。措辞仍由语言层自由决定，非模板。
+    # 这些短句来自 designer_seed 音色节点，不是她真说过的话、不是用户
+    # 说过的话、不是歌词、不进 chat_log；只喂"那种感觉"。措辞仍由语言
+    # 层自由决定，非模板。
     if voice_lines:
         out.append(
-            "【她说话的样子（她的音色和节奏——不是这次要说的内容，也不是"
-            "记忆里她说过哪些话；别照搬这些短句，找那个轻、慢、留白的感觉"
-            "就好）】\n" + "\n".join("- " + str(v) for v in voice_lines[:5]))
+            "【她说话的样子（她的音色和节奏——不是这次要说的内容；这些短句"
+            "既不是她说过或经历过的，也不是用户说过的，别引用成谁的原话，"
+            "也别照搬；只找那个轻、慢、留白的感觉就好）】\n"
+            + "\n".join("- " + str(v) for v in voice_lines[:5]))
     # 思路流（2026-10-16）：自由思考节点衰减很快，多数已低于上面的 0.3
     # 热线——但被问"你在想什么/干嘛"时，恰恰是这些内容本身。按创建时间
     # 取最近 3 条（不看激活），连同酝酿中未说出口的念头一起入切片。

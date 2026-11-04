@@ -333,8 +333,8 @@ check("13c 四粒音色种子全部播种",
       all(kg.get_node(i) is not None for i in (
           "语气: 平静温和", "语气: 留白与迟疑",
           "语气: 轻应和不催促", "语气: 亲近但有分寸")))
-check("13d 范例是短节奏句（≤12字，非完整话题句，防照搬）",
-      all(len(x) <= 12 for x in vh.extra_attrs["exemplars"]))
+check("13d 范例是有身体的节奏短句（5~18字，非可复读的纯填充语）",
+      all(5 <= len(x) <= 18 for x in vh.extra_attrs["exemplars"]))
 check("13e Self→音色 具有 边权=f(0.85)=0.725", any(
     e.src == "Self" and e.dst == "语气: 平静温和"
     and abs(float(e.weight) - 0.725) < 1e-6 for e in kg.edges))
@@ -345,9 +345,14 @@ kg.get_node("语气: 留白与迟疑").activation = 0.8
 host._voice_readout = types.MethodType(
     CC.ContinuousCognition._voice_readout, host)
 _vl = host._voice_readout()
-check("13f 热音色→读出范例（≤5、去重、含短句）",
-      0 < len(_vl) <= 5 and "……也挺好的。" in _vl
-      and len(_vl) == len(set("".join(x.split()) for x in _vl)))
+_pool = set(vh.extra_attrs["exemplars"]) | set(
+    kg.get_node("语气: 留白与迟疑").extra_attrs["exemplars"])
+check("13f 热音色→读出范例（≤4 轮换子集、均出自音色池、无重复）",
+      0 < len(_vl) <= 4
+      and all(x in _pool for x in _vl)
+      and len({"".join(x.split()) for x in _vl}) == len(_vl))
+check("13k 轮换稳定：同分钟内两次读出一致（无抖动）",
+      host._voice_readout() == _vl)
 kg.get_node("语气: 平静温和").activation = 0.1
 kg.get_node("语气: 留白与迟疑").activation = 0.1
 kg.get_node("语气: 轻应和不催促").activation = 0.1
