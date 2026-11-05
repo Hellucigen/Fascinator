@@ -73,6 +73,10 @@ class QQChannel:
         # send_text 节流只拦得住镜像那条，回复走 _deliver→ch.send 绕过。
         # 去重放在这个**唯一物理出口**上：[(归一文本, ts)]，窗口内同文拒发。
         self._sent_log = deque(maxlen=40)
+        # P0-3：用户打字状态（60s 无事件自动过期=丢失保护；
+        # 收到真实消息立即清除——她的话优先于任何挂起判断）
+        self._typing_until = 0.0
+        self._typing_log_ts = 0.0
         self._lock = threading.Lock()
         self.stats = {"events_in": 0, "accepted": 0, "sent": 0,
                       "rejected_whitelist": 0, "rejected_disabled": 0,
@@ -115,6 +119,22 @@ class QQChannel:
         if not isinstance(body, dict):
             return False
         if str(body.get("post_type")) != "message":
+            # P0-3：notice 事件里的输入状态 → 记录 typing（仅白名单用户）。
+            # 格式兼容宽松匹配 + 限频诊断日志（真实格式以日志为准，可收紧）。
+            if str(body.get("post_type")) == "notice":
+                try:
+                    uid = int(body.get("user_id") or 0)
+                except (TypeError, ValueError):
+                    uid = 0
+                _blob = json.dumps(body, ensure_ascii=False, default=str)
+                if uid in self._allow() and (
+                        "input_status" in _blob or "typing" in _blob):
+                    with self._lock:
+                        self._typing_until = time.time() + 60.0
+                    if time.time() - self._typing_log_ts > 5.0:
+                        self._typing_log_ts = time.time()
+                        logger.debug("[QQ] typing: uid=%s body_keys=%s",
+                                     uid, sorted(body.keys()))
             return False
         if str(body.get("message_type")) != "private":
             return False          # 本期只接私聊；群消息留给认知成熟后
@@ -137,8 +157,15 @@ class QQChannel:
                 "key": str(body.get("message_id") or
                            f"{uid}|{text[:60]}|{time.time():.0f}")})
         self.stats["accepted"] += 1
+        with self._lock:
+            self._typing_until = 0.0     # 用户消息已到：typing 挂起立即解除
         logger.info("[QQ] 收到私聊 %s←%s: %s", kind, uid, text[:60])
         return True
+
+    def user_typing_active(self) -> bool:
+        """P0-3：用户是否正在输入（60s 超时自动过期=事件丢失保护）。"""
+        with self._lock:
+            return time.time() < float(self._typing_until or 0.0)
 
     def classify(self, raw) -> str:
         return str((raw or {}).get("kind") or "other")

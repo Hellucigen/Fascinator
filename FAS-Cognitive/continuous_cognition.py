@@ -2157,14 +2157,31 @@ class ContinuousCognition:
                 continue
             # ── P5.11 P-a：纯枢纽 basis 不进 LLM 表达评估（pre-LLM 闸）──
             # owed 交付豁免：commitment 的账本驱动重表达不受 basis 构成影响。
-            if str(ea.get("kind") or "") != "commitment" \
-                    and self._hub_only_basis(ea.get("basis", [])):
-                self._log_express_eval(ci, {
-                    "verdict": "defer", "reason": "hub_only_basis",
-                    "content_class": "statement",
-                    "evidence": self._basis_evidence(ea.get("basis", []))},
-                    now)
-                continue
+            # P0-4 短路：hub_only 判定是**纯 basis 属性**（零时间依赖）——
+            # 缓存键含 last_change_ts（新证据/合并必变它），命中即行为等价，
+            # 省去每拍重复普查。duplicate_recent/eligibility 有时间窗语义，
+            # 不缓存（安全不能证明就不短路）。
+            if str(ea.get("kind") or "") != "commitment":
+                _sc_key = (str(ci.id),
+                           tuple(sorted(str(b) for b in (ea.get("basis") or []))),
+                           float(ea.get("last_change_ts") or 0.0))
+                _sc = (getattr(self, "_eval_shortcut", {}) or {}).get(_sc_key)
+                if _sc is None:
+                    _sc = (self._hub_only_basis(ea.get("basis", [])),
+                           self._basis_evidence(ea.get("basis", [])))
+                    _sc_map = getattr(self, "_eval_shortcut", None)
+                    if _sc_map is None:
+                        _sc_map = self._eval_shortcut = {}
+                    if len(_sc_map) > 64:
+                        _sc_map.clear()
+                    _sc_map[_sc_key] = _sc
+                if _sc[0]:
+                    self._log_express_eval(ci, {
+                        "verdict": "defer", "reason": "hub_only_basis",
+                        "content_class": "statement",
+                        "evidence": _sc[1]},
+                        now)
+                    continue
             ev = self._basis_evidence(ea.get("basis", []))
             goal = str(ea.get("reply_goal") or "")
             inquiry = goal == "information_seeking"
@@ -2900,9 +2917,10 @@ class ContinuousCognition:
             if not m or not _qscope:
                 return True                 # 无日期/无范围词：不武断排除
             mo, dy = int(m.group(1)), int(m.group(2))
-            _off = {"today": 0, "yesterday": 1, "daybefore": 2}.get(_qscope)
+            _off = {"today": 0, "yesterday": 1, "daybefore": 2,
+                    "recent": 0}.get(_qscope)
             if _off is None:
-                return True                 # recent：不按日过滤
+                return True
             t = _tt.localtime(_tt.time() - _off * 86400)
             return mo == t.tm_mon and dy == t.tm_mday
 
@@ -2916,8 +2934,12 @@ class ContinuousCognition:
                     if act_earlier is None:
                         act_earlier = ln
                     continue
-                push("行动记录：%s" % ln, "self", "experience",
-                     "known_true", "action_ledger")
+                # P5.18：主动路径的 basis 没有时间词，旧记录若不标注，
+                # 模型会把 10-17 的牌局说成"刚才在复盘"（20:43 实锤）。
+                push("行动记录：%s%s" % (
+                    ln, "" if _line_is_today(ln)
+                    else "（更早的记录，不是今天/刚才做的事）"),
+                     "self", "experience", "known_true", "action_ledger")
                 act_hit = True
                 if len(out) >= limit:
                     break
@@ -3184,6 +3206,27 @@ class ContinuousCognition:
                            if _basis else [])
         except Exception:                            # noqa: BLE001
             _self_facts = []
+        # P5.14b M2：情绪提示回忆——只在主动表达窗内生效（被动 L1/L2
+        # 不经此路=普通对话不强行诗意）。无过线主导情绪/无旧事→None，
+        # 该素材段整体自然消失（§6"联想可以不输出"从源头就让可不输出
+        # 的东西更少占位）。
+        _ecued = None
+        try:
+            _ecued = emotion_cued_recall(
+                self.kg, self.cfg, time.time(),
+                limit=int((self.cfg or {}).get("emotion_cued_limit", 2)))
+        except Exception:                            # noqa: BLE001
+            _ecued = None
+        # P5.14b 观测：情绪回忆素材是否进入本拍主动表达窗（是否最终
+        # 说出口，由既有 expression_eval verdict 结构记录，不重复落账）
+        if _ecued:
+            try:
+                import fas_log as _fl
+                _fl.get_logger(_fl.COGNITION).info(
+                    "express_window", "emotion_cued_in_material",
+                    emo=str(_ecued[0])[:24], n=len(_ecued[2]))
+            except Exception:                        # noqa: BLE001
+                pass
         ctx = render_cognitive_state(self.kg, ci=ci,
                                      istate=getattr(self, "internal_state",
                                                     None),
@@ -3193,6 +3236,8 @@ class ContinuousCognition:
                                      stance=_stance,
                                      voice_lines=_voice_lines,
                                      self_facts=_self_facts,
+                                     emotion_cued=_ecued,
+                                     cfg=self.cfg,
                                      # 修法A(源头对齐)：grounded_voice 关心渲染
                                      include_body=not bool((self.config or {}).get(
                                          "grounded_voice", False)))
@@ -4047,6 +4092,18 @@ class ContinuousCognition:
             out, self._queue = self._queue, []
         return out
 
+    def _user_typing_active(self) -> bool:
+        """P0-3：用户是否正在输入（provider 由 app 装配指向 qq 通道）。
+        provider 缺失/关闭→False（通道坏了绝不导致永久沉默）。"""
+        try:
+            if not bool((self.config or {}).get(
+                    "user_typing_pause_enabled", True)):
+                return False
+            _p = getattr(self, "user_typing_provider", None)
+            return bool(_p()) if callable(_p) else False
+        except Exception:
+            return False
+
     def tick_express_check(self):
         """在 pulse 后调用：表达决策 + 语言生成（唯一 LLM 入口）。"""
         try:
@@ -4057,6 +4114,17 @@ class ContinuousCognition:
                 return
         except Exception:
             pass
+        # P0-3 机器生命：用户正在输入 → 本拍挂起主动表达评估。
+        # 挂起≠取消：念头形成/记忆/思考全部照常，只是不在对方组织
+        # 语言时插话；typing 结束或超时后下一拍自然恢复评估。
+        if self._user_typing_active():
+            try:
+                import fas_log as _fl
+                _fl.get_logger(_fl.COGNITION).info(
+                    "express_window", "deferred_user_typing", )
+            except Exception:
+                pass
+            return
         ci, val = self._evaluate_expression()
         if ci is not None:
             self._express(ci)
@@ -4287,11 +4355,84 @@ def _state_node_note(n) -> str:
     return lab or "节点"
 
 
+def _ec_log(reason="", emo="", val=None, evs=None):
+    """P5.14b 轻量观测（单行）：M2 命中/未命中原因与素材量。
+    只记节点 id 前 20 字与时间戳，不记事件正文。"""
+    try:
+        import fas_log as _fl
+        _fl.get_logger(_fl.COGNITION).info(
+            "emotion_cued", reason or "hit",
+            emo=str(emo)[:24],
+            valence=(round(float(val), 2) if val is not None else None),
+            events=[(str(s).replace("事件: ", "")[:20], str(t)[:10])
+                    for s, t in (evs or [])])
+    except Exception:                            # noqa: BLE001
+        pass
+
+
+def emotion_cued_recall(kg, cfg, now=None, limit=2):
+    """P5.14b M2：情绪提示回忆（任务书 §4-2 / Holland & Kensinger）。
+    当前**正被感受着**的主导情绪（type=emotion 且激活过线）→ 沿既有
+    "引发"边**反向**回捞曾连着这段情绪的真实事件节点。
+    纪律：只读现有结构（引发边/valence/激活/时间戳），不新建存储、
+    不写激活、不动扩散核心；无过线情绪→返回 None（普通认知不获得
+    这条通道，"无关情绪不强行产生联想"）。返回 (情绪id, valence,
+    [(事件id, 时间)]) 或 None——事件的**选择与排序**本身就是参与计算
+    的部分；到 render 的呈现是文本上下文。"""
+    cfg = cfg or {}
+    if not bool(cfg.get("emotion_cued_recall_enabled", True)):
+        _ec_log(reason="disabled")
+        return None
+    thr = float(cfg.get("emotion_cued_min_activation", 0.3))
+    import time as _t
+    now = now if now is not None else _t.time()
+    with kg._lock:
+        best = None
+        for n in kg.nodes.values():
+            ea = n.extra_attrs or {}
+            if ea.get("type") == "emotion":
+                a = float(getattr(n, "activation", 0.0) or 0.0)
+                if a >= thr and (best is None or a > best[1]):
+                    best = (str(n.id), a, float(ea.get("valence") or 0.0))
+        if best is None:
+            _ec_log(reason="no_hot_emotion", val=thr)
+            return None
+        evs = []
+        for e in kg.edges:
+            # 兼容存储层归一（add_edge 把"引发"落为"导致"）
+            if (str(e.relation) in ("引发", "导致", "引起")
+                    and str(e.dst) == best[0]):
+                nd = kg.nodes.get(str(e.src))
+                if nd is None or not str(getattr(nd, "label", "") or ""
+                                         ).startswith("declarative-episodic"):
+                    continue
+                ts = str((nd.extra_attrs or {}).get("event_timestamp") or "")
+                # 旧事不是此刻的当前话题：排除今天内的事件
+                #（"刚发生的不算回忆"——近端事件本就由 raw/行动记录在场）
+                if ts and ts[5:10] == _t.strftime("%m-%d", _t.localtime(now)):
+                    continue
+                _la = getattr(nd, "last_access", None)
+                _lt = (_la.timestamp() if hasattr(_la, "timestamp") else 0.0)
+                evs.append((float(getattr(nd, "activation", 0.0) or 0.0),
+                            _lt, str(e.src), ts))
+        if not evs:
+            _ec_log(reason="no_linked_events", emo=best[0], val=best[2])
+            return None
+        evs.sort(reverse=True)
+        _out = (best[0], best[2],
+                [(s, ts) for _a, _lt, s, ts in evs[:limit]])
+        # 观测：主导情绪 + 被检索事件（id/时间）——排序分数=激活，次键
+        # last_access；完整分数明细留给真实运行样本再看是否需要
+        _ec_log(emo=best[0], val=best[2], evs=_out[2])
+        return _out
+
+
 def render_cognitive_state(kg, ci=None, istate=None, said_recent=None,
                            budget=2400, now=None, raw_dialog=None,
                            life_events=None, include_body=True,
                            stance=None, voice_lines=None,
-                           self_facts=None) -> str:
+                           self_facts=None, emotion_cued=None,
+                           cfg=None) -> str:
     """当前认知状态切片：先给**真实记录**（近期对话原文 raw_dialog、
     实际发生的行动 life_events——谁做的、什么时候），再给图谱摘要
     （节点+性质标注+真实边）、内部状态、最近说过的话、时间。
@@ -4454,6 +4595,37 @@ def render_cognitive_state(kg, ci=None, istate=None, said_recent=None,
             _sfb = render_self_facts(self_facts)
             if _sfb:
                 out.append(_sfb)
+        except Exception:                            # noqa: BLE001
+            pass
+    # ── P5.14b M2/M3：情绪递到眼前的旧事（任务书 §4-2/§5）────────
+    # 素材=主导情绪经既有"引发"边回捞的**真实**事件（选择/排序在
+    # emotion_cued_recall 里按激活×新近完成，是真计算）；这里的块是
+    # 文本上下文，且自带性质注记："想起它们"的依据是感觉共鸣，不是
+    # 事实因果——可顺着说心情/类比，不许讲成两者本来有关系（§5 三
+    # 分）。主题情绪（integral，此刻正在感受的）与背景心境（incidental，
+    # 调制器慢包络）分行读出——真源不同，不压缩成一个数。
+    if emotion_cued:
+        try:
+            _emo, _val, _evs = emotion_cued
+            _hdr = ("【情绪递到眼前的旧事】（此刻正感受着的：%s·效价%+.1f"
+                    % (_emo, _val))
+            try:
+                import modulator_subgraph as _MS
+                _mp = _MS.mood_projection(kg, istate, cfg or {}) or {}
+                if _mp and not _mp.get("skipped") and not _mp.get("no_node"):
+                    _hdr += "·背景心境包络%+.2f（慢变的底色，不是这件事激起的）" % \
+                        float(_mp.get("term", 0.0))
+            except Exception:                        # noqa: BLE001
+                pass
+            _hdr += "）这些是真的和这段感受连着的日子。现在想起它们，" \
+                    "是感觉把它们递到眼前——可以当成心情或类比来说，" \
+                    "但不能讲成它们之间本来就有事实上的关系。"
+            _blk = [_hdr]
+            for _eid, _ts in _evs:
+                _lbl = _eid[3:].strip() if _eid.startswith("事件: ") else _eid
+                _blk.append("- %s%s" % (_lbl[:56],
+                                        ("（%s）" % _ts[:16]) if _ts else ""))
+            out.append("\n".join(_blk))
         except Exception:                            # noqa: BLE001
             pass
     _facts_header = ("【最近真实发生过的事（事实记录：谁做的、什么时候。"
@@ -4767,11 +4939,33 @@ def _content_grams(s: str) -> set:
             if not (set(g) & _GENERIC_GRAM_CHARS)}
 
 
+# P5.18 近时态标记：句子里出现这些词 = 把经历声明**锚定在当下窗口**，
+# 证据也必须来自当天记录（旧记录不能替"刚才"作保）。
+_RECENT_TIME_RE = re.compile(
+    r"刚才|刚刚|才刚|我刚|今天|今晚|今早|上午|中午|这会儿|现在|这局|这把|这回合")
+
+
+def _line_is_today(ln) -> bool:
+    """行动行日期=今天。无日期前缀的行不武断排除（返回 True）。"""
+    m = re.search(r"(\d{1,2})-(\d{1,2})", str(ln))
+    if not m:
+        return True
+    _t = time.localtime()
+    return int(m.group(1)) == _t.tm_mon and int(m.group(2)) == _t.tm_mday
+
+
 def _grounding_sentence_hit(s: str, acts, users, thr: float,
                             ming: int) -> str:
     """单句判据（主动整条弃权与被动逐句剔除共用同一真源，杜绝两套标准）。
-    返回 flag 字符串或 ""（=有据/不判）。"""
-    act_blob = " ".join(acts).lower()
+    返回 flag 字符串或 ""（=有据/不判）。
+    P5.18 时间窗：带近时态标记（刚才/今天/这局…）的句子，经历证据**只认
+    当天的行动行**——2026-11-04 20:43"刚才在复盘杀戮尖塔"被 10-17 的旧
+    记录字面作保而放行，旧≠刚才。无标记句行为与改动前完全一致
+    （诚实的过去时不受抑制）；负向声明同窗核验（"今天没玩"有旧记录
+    不算矛盾，不误杀诚实更正）。"""
+    _recent = bool(_RECENT_TIME_RE.search(s))
+    acts_now = [ln for ln in acts if _line_is_today(ln)] if _recent else list(acts)
+    act_blob = " ".join(acts_now).lower()
     user_blob = " ".join(users)
     # ① 言语归因
     if _USER_SPEECH_ATTRIB_RE.search(s):
@@ -4793,23 +4987,30 @@ def _grounding_sentence_hit(s: str, acts, users, thr: float,
             and not _INTERNAL_SCOPE_RE.search(s):
         toks = [t.lower() for t in _LATIN_WORD_RE.findall(s)]
         qs = [q for q in _QUOTED_RE.findall(s) if q.strip()]
+        _blob_all = " ".join(acts).lower()
         if toks and not all(t in act_blob for t in toks):
+            if _recent and acts and all(t in _blob_all for t in toks):
+                return "experience_time_shift"      # 旧记录≠刚才
             return "experience_unrecorded"
         for q in qs:
             nq = _norm_chars(q)
             if nq and nq not in act_blob and nq not in _norm_chars(user_blob):
+                if _recent and nq in _blob_all:
+                    return "experience_time_shift"
                 return "experience_unrecorded"
         if acts and (qs or _SPECIFIC_RE.search(s)):
             cg = _content_grams(s)
-            if len(cg) >= ming and _overlap_from_grams(cg, acts) < thr:
+            if len(cg) >= ming and _overlap_from_grams(cg, acts_now) < thr:
+                if _recent and _overlap_from_grams(cg, acts) >= thr:
+                    return "experience_time_shift"
                 return "experience_unrecorded"
-    # ③ 负向经历
+    # ③ 负向经历（近时态声明只与**当日**记录对勘：旧记录不构成矛盾）
     if _EXPERIENCE_DENIAL_RE.search(s):
         toks = [t.lower() for t in _LATIN_WORD_RE.findall(s)]
         if toks and all(t in act_blob for t in toks):
             return "experience_denied_but_recorded"
         cg = _content_grams(s)
-        if len(cg) >= ming and _overlap_from_grams(cg, acts) >= thr:
+        if len(cg) >= ming and _overlap_from_grams(cg, acts_now) >= thr:
             return "experience_denied_but_recorded"
     return ""
 

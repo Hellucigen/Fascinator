@@ -715,6 +715,7 @@ REFLECTION_ANALYSIS = FAS_IDENTITY + "\n\n" + """【任务】认知反思分析
 - preference_update: "target" 字段描述偏好目标
 - 每条候选都需要 confidence (0-1)
 - 每条候选都需要 evidence（引用具体经历或对话）
+- preference_counter_evidence（反例记录）：若你在【最近经历】里看到与 FAS 已有偏好相反的真实事件，用此类型记录——"target"=既有偏好目标，"evidence"必须逐条引用真实事件（事件节点 id 或「MM-DD HH:MM」时间戳，能在记录里对上的才算）。只是记下反例，不会因此改变偏好；不足两条相互独立的事件不会触发任何下调。拿不准、没有真实事件可引用时就不要用这个类型。
 
 【行为倾向反思（v2 新增）】
 你会收到【FAS 行为观察】—— FAS 近期每轮表达行为的记录（情境/行为/结果），
@@ -742,7 +743,8 @@ REFLECTION_ANALYSIS = FAS_IDENTITY + "\n\n" + """【任务】认知反思分析
   "new_goal": "学习更多Minecraft模组知识" 或 null,
   "candidates": [
     {"type": "belief_update", "content": "用户将Minecraft视为创造工具", "confidence": 0.75, "evidence": ["经历_xxx"]},
-    {"type": "preference_update", "target": "Minecraft模组开发", "confidence": 0.8, "evidence": ["对话记录_yyy"]}
+    {"type": "preference_update", "target": "Minecraft模组开发", "confidence": 0.8, "evidence": ["对话记录_yyy"]},
+    {"type": "preference_counter_evidence", "target": "Minecraft模组开发", "confidence": 0.6, "evidence": ["11-04 20:45"]}
   ],
   "candidate_dispositions": [
     {"context": "情境:用户分享", "behavior": "ask", "evidence": ["行为观察:用户分享MC经历后FAS追问，用户继续分享"], "confidence": 0.6}

@@ -262,6 +262,62 @@ class SelfGraphManager:
             return True
         return False
 
+    # ── P0-1 机器生命：偏好反例记账（只记账不自动改值）──────
+
+    def register_counter_evidence(self, target: str, refs: list) -> dict:
+        """登记偏好反例：锚定→按事件身份去重→记账→达标才生成下调候选。
+
+        返回 {"bookkept": [锚], "independent": n, "downgrade": 候选|None,
+              "reason": str}。纪律：
+        ① 锚不上真实事件的引用直接丢弃（推测/聊天语气/自由解释无效）；
+        ② 同一事件（同节点 id）重复提交/换措辞=幂等，不重复计数；
+        ③ 单次反例只记账（"记仇但不记口"）；
+        ④ ≥2 独立反例且无待批候选且不在冷却 → 生成 preference_downgrade
+           候选（恒 pending，人工审批后才 adjust −0.05）；
+        ⑤ belief 系统不触碰。"""
+        node_id = f"偏好: {target}"
+        node = self.kg.get_node(node_id)
+        if node is None:
+            return {"bookkept": [], "independent": 0, "downgrade": None,
+                    "reason": "preference_not_found"}
+        ea = node.extra_attrs
+        led = ea.setdefault("neg_evidence", [])
+        bookkept = []
+        for r in (refs or []):
+            _a = _anchor_event_ref(self.kg, r)
+            if _a is None:
+                continue
+            if any(e.get("ref") == _a for e in led):
+                continue                       # 同事件幂等
+            led.append({"ref": _a, "at": now_str()})
+            bookkept.append(_a)
+        ea["neg_evidence"] = led[-24:]         # 账本封顶 24 条
+        _ind = len({e["ref"] for e in led})
+        _out = {"bookkept": bookkept, "independent": _ind,
+                "downgrade": None, "reason": ""}
+        if _ind < 2:
+            _out["reason"] = "below_independent_threshold"
+            return _out
+        if ea.get("neg_candidate_open"):
+            _out["reason"] = "downgrade_candidate_already_pending"
+            return _out
+        if ea.get("last_neg_adjust"):
+            try:
+                if time.time() - datetime.fromisoformat(
+                        str(ea["last_neg_adjust"])).timestamp() < 86400:
+                    _out["reason"] = "cooldown_1d"
+                    return _out
+            except (ValueError, TypeError):
+                pass
+        _cand = {"type": "preference_downgrade", "target": target,
+                 "evidence": sorted({e["ref"] for e in led})[:6],
+                 "source": "counter_evidence", "confidence": 0.6,
+                 "created": now_str()}
+        ea["neg_candidate_open"] = True
+        _out["downgrade"] = _cand
+        _out["reason"] = "downgrade_candidate_created"
+        return _out
+
     # ── User Relationship ────────────────────────────────
 
     def get_user_relationship(self) -> dict:
@@ -416,6 +472,24 @@ class SelfGraphManager:
                         if v not in existing:
                             existing.append(v)
                             info_changed = True
+                            # P0-4 里程碑钩子：重要共同经历首次入账 →
+                            # 落一个普通图谱节点（episodic，低权重）——
+                            # 经既有扩散自然参与认知，不强制任何表达。
+                            if key == "important_experiences" and v:
+                                _mid = f"里程碑: {str(v)[:40]}"
+                                if self.kg.get_node(_mid) is None:
+                                    self.kg.add_node(Node(
+                                        id=_mid, weight=0.3,
+                                        label="declarative-episodic",
+                                        graph_space="episodic",
+                                        extra_attrs={
+                                            "type": "milestone",
+                                            "text": str(v)[:120],
+                                            "created": now_str()}))
+                                    self.kg.add_edge(Edge(
+                                        src=_mid, dst="用户关系",
+                                        relation="属于", weight=0.5,
+                                        relation_category="social_relation"))
                 elif value not in existing:
                     existing.append(value)
                     info_changed = True
@@ -856,6 +930,27 @@ class SelfMemoryUpdater:
             content = cand.get("content", cand.get("target", ""))
             confidence = cand.get("confidence", 0.5)
 
+            # ── P0-1：反例候选走记账通道（不参与 importance 评估，
+            #    不 upsert、不自动改值；达标生成的下调候选恒 pending）──
+            if ctype == "preference_counter_evidence":
+                _res = self.register_counter_evidence(
+                    str(cand.get("target", "")),
+                    cand.get("evidence") or [])
+                _dc = _res.get("downgrade")
+                if _dc is not None:
+                    # 突变传入列表：_persist_reflection 会把全部候选
+                    # （含下调候选）写进反思节点，审批 API 按 index 批准
+                    candidates.append(dict(_dc))
+                    pending.append({"candidate": dict(_dc),
+                                    "importance": 0.0,
+                                    "approval_status": "pending",
+                                    "reflection_id": reflection_id})
+                deferred.append({"candidate": cand,
+                                 "reason": _res.get("reason") or "bookkept",
+                                 "bookkept": _res.get("bookkept", []),
+                                 "independent": _res.get("independent", 0)})
+                continue
+
             # 构建评估上下文
             context = {
                 "is_explicit": cand.get("source") == "explicit_statement",
@@ -993,6 +1088,67 @@ def _detect_explicit_statement(text: str) -> bool:
         if pat.search(text):
             return True
     return False
+
+
+# ── P0-2 机器生命：教学语境识别（teaching_intent）────────────
+# 区分"用户明确教"与"闲聊自然沉淀"。保守判定：宁漏勿滥——
+# 观点表达、经历讲述、普通聊天一律不算教导。**住在本模块**：
+# app.py 只导入使用（app 是装配大脚本，测试 import 它有全量装配副作用）。
+_TEACHING_PATTERNS = [
+    re.compile(r"(你?搞?错[了了]|不对[，,。]|其实不是|你记错[了了]|纠正一下|更正一下)"),
+    re.compile(r"(记住|记一下|别忘了|以后[要记得]|跟我学|这是规矩|这条要记)"),
+    re.compile(r"(我教你|教你一下|告诉你[一]?下?|这个叫|这叫做|它的原理是|正确的[用法做法玩法]是)"),
+]
+_TEACHING_NEG_RE = re.compile(
+    r"^(我觉得|我认为|我喜欢|我不喜欢|我昨天|我今天|我之前|哈哈|嗯嗯)")
+
+
+def _detect_teaching_intent(text: str) -> bool:
+    """用户是否在明确教导（纠正 Haru / 要求记住 / 教授概念）。
+    联合判定约定：调用方只在确有记忆写入时使用本判定结果打标。"""
+    t = str(text or "")
+    if len(t) < 4:
+        return False
+    if _TEACHING_NEG_RE.match(t):
+        return False
+    return any(p.search(t) for p in _TEACHING_PATTERNS)
+
+
+# ── P0-1 机器生命：偏好反例的锚定与独立计数 ─────────────────────
+# 纪律：反例必须锚到真实事件（事件节点 id 或「MM-DD HH:MM」时间戳可机验）；
+# 锚定结果=节点 id（不同措辞指向同一节点=同一事件，天然去重）；
+# 推测/聊天语气/LLM 自行解释锚不上=无效，不进账。
+
+_TS_REF_RE = re.compile(r"(\d{1,2})-(\d{1,2})\s+(\d{1,2}):(\d{2})")
+
+
+def _anchor_event_ref(kg: KnowledgeGraph, ref: str):
+    """把反例引用锚定为规范事件身份。返回事件节点 id 或 None。
+    ① ref 本身就是图内 episodic 事件节点 id；
+    ② ref 含「MM-DD HH:MM」时间戳 → 匹配 event_timestamp 前 16 位的
+       episodic 节点（时间戳 5 分钟粒度，同窗内唯一事件才有效）。"""
+    r = str(ref or "").strip()
+    if not r:
+        return None
+    nd = kg.get_node(r)
+    if nd is not None and str(getattr(nd, "label", "") or "").startswith(
+            "declarative-episodic"):
+        return r
+    m = _TS_REF_RE.search(r)
+    if m:
+        mm, dd, hh, mi = m.groups()
+        _key = f"{int(mm):02d}-{int(dd):02d} {int(hh):02d}:{mi}"
+        _hits = []
+        for n in kg.nodes.values():
+            if not str(getattr(n, "label", "") or "").startswith(
+                    "declarative-episodic"):
+                continue
+            ts = str((n.extra_attrs or {}).get("event_timestamp") or "")
+            if ts[:16] == _key:
+                _hits.append(n.id)
+        if len(_hits) == 1:
+            return _hits[0]
+    return None
 
 
 def _extract_self_candidates(memory_draft: dict, user_text: str,

@@ -1699,6 +1699,11 @@ cc._save_fn = lambda: globals().get("_save") is not None and _save(force=True)
 # 被动回合共用同一套经历/归因判据（P5.13）：主动可以整条弃权，回答只能
 # 逐句摘除无据句。注入式而非 import——认知核不依赖语言层，测试不注入即不启用。
 nlp.grounding_filter = cc.strip_ungrounded_sentences
+# P0-3 机器生命：用户打字挂起 provider（qq 通道持有 typing 状态与超时）
+try:
+    cc.user_typing_provider = qq_channel.user_typing_active
+except Exception:
+    pass
 cc.start()
 
 # Charon 工作区感知轮询（daemon；壳不在时静默空转）
@@ -3435,9 +3440,15 @@ def _wire_event_structure(kg: KnowledgeGraph, draft: dict, added: dict, tag: str
     _update_focus_event(kg, ev_id, _parent)
 
 
+# P0-2 教学语境判定器在 self_model 模块（_detect_teaching_intent）；
+# 此处只导入使用——本文件是装配大脚本，逻辑不下沉会造成测试无法隔离导入。
+from self_model import _detect_teaching_intent
+
+
 def _auto_consolidate_curiosity_knowledge(
     kg: KnowledgeGraph, memory_draft: dict, buffer, original_text: str,
-    source: str = "curiosity_auto", w_scale: float = 1.0
+    source: str = "curiosity_auto", w_scale: float = 1.0,
+    teaching_intent: bool = False
 ) -> dict:
     """好奇心驱动的自动知识沉淀。
 
@@ -3491,7 +3502,12 @@ def _auto_consolidate_curiosity_knowledge(
                          # P5.7：text 贯通——沉淀概念携带接地内容
                          **({"text": str(n.get("text") or "")[:120]}
                             if n.get("text") else {}),
-                         **({"taught_by_user": True} if w_scale >= 1 else {})}
+                         # P0-2：taught_by_user 只在用户明确教导时置位
+                         # （原 w_scale>=1 一刀切已收紧）；teaching_intent
+                         # 是"这是用户教的"来源语义，不自动提升可信度
+                         **(({"teaching_intent": True,
+                              "taught_by_user": True}
+                             if teaching_intent else {}))}
         ))
         # 更新扩散引擎的 name→node 索引
         engine.name_to_node[nid] = kg.nodes[nid]
@@ -5929,7 +5945,8 @@ def process_nlp():
                 # ── 自动知识沉淀（人工审核门槛已屏蔽：agent 代管对话模式，
                 #    无人点审批，等审核=数据丢失；抽取守卫已排除纯寒暄）──
                 _auto_added = _auto_consolidate_curiosity_knowledge(
-                    kg, memory_draft, buffer, text
+                    kg, memory_draft, buffer, text,
+                    teaching_intent=_detect_teaching_intent(text)
                 )
                 if _auto_added:
                     _trigger = "curiosity" if (curiosity_resolved and curiosity_resolved.get("resolved")) else "casual_qa"
@@ -10307,6 +10324,18 @@ def reflection_approve():
 
         cand = candidates[cand_idx]
 
+        # ── P0-1：人工拒绝（明确处理，不静默丢弃）──
+        if str(data.get("action", "")) == "reject":
+            cand["approval_status"] = "rejected"
+            if cand.get("type") == "preference_downgrade":
+                _pn = kg.get_node(f"偏好: {cand.get('target', '')}")
+                if _pn is not None:
+                    _pn.extra_attrs["neg_candidate_open"] = False
+            ref_node.touch()
+            _save()
+            return jsonify({"success": True, "rejected": cand,
+                            "reflection_id": ref_id})
+
         # 写入 Self Model
         from self_model import SelfGraphManager
         mgr = SelfGraphManager(kg)
@@ -10329,6 +10358,26 @@ def reflection_approve():
                 "first_observed": now,
                 "last_reinforced": now,
             })
+        elif ctype == "preference_downgrade":
+            # P0-1 反例下调：1 天冷却 + 关闭待批标记 + adjust(-0.05)
+            _pn = kg.get_node(f"偏好: {cand.get('target', '')}")
+            if _pn is None:
+                return jsonify({"error": "偏好节点不存在"}), 404
+            _lna = str(_pn.extra_attrs.get("last_neg_adjust") or "")
+            if _lna:
+                try:
+                    from datetime import datetime as _dt
+                    if time.time() - _dt.fromisoformat(_lna).timestamp() < 86400:
+                        return jsonify({"error": "冷却期内（1 天）",
+                                        "last_neg_adjust": _lna}), 409
+                except (ValueError, TypeError):
+                    pass
+            if not mgr.adjust_preference_confidence(
+                    cand.get("target", ""), -0.05):
+                return jsonify({"error": "偏好节点不存在"}), 404
+            _pn.extra_attrs["last_neg_adjust"] = now
+            _pn.extra_attrs["neg_candidate_open"] = False
+            cand["approval_status"] = "approved"
 
         # 更新反思节点的计数
         ref_node.extra_attrs["approved_count"] = ref_node.extra_attrs.get("approved_count", 0) + 1

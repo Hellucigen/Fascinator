@@ -379,7 +379,21 @@ class ReflectionEngine:
             if not isinstance(c, dict):
                 continue
             ctype = c.get("type", "")
-            if ctype not in ("belief_update", "preference_update"):
+            if ctype not in ("belief_update", "preference_update",
+                             "preference_counter_evidence"):
+                continue
+            # P0-1 反例候选：只带 target+evidence，数值处理全在 self_model
+            # （锚定→去重→≥2 独立才生成下调候选，恒走人工审批）。
+            if ctype == "preference_counter_evidence":
+                _t = str(c.get("target", "")).strip()
+                _ev = [str(e)[:120] for e in (c.get("evidence") or []) if str(e).strip()]
+                if not _t or not _ev:
+                    continue
+                parsed.append({"type": ctype, "target": _t,
+                               "confidence": max(0.1, min(0.95, float(
+                                   c.get("confidence", 0.5)))),
+                               "evidence": _ev[:6],
+                               "source": "llm_inference"})
                 continue
 
             content = c.get("content", c.get("target", ""))

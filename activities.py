@@ -1297,6 +1297,28 @@ def _emerge_hypotheses(ctx, max_new=1):
         # _graph_strength 复燃证据回路共用同一份语义。
         _anchor_ok = lambda c: _semantic_anchor_ok(kg, c)
 
+        # ── P5.14b M1：情绪共鸣参与联想选择（任务书 §4-§5）──────
+        # 锚点打分：语义锚点基线 0.30；锚点是情绪节点**且此刻正被
+        # 感受着**（激活≥emotion_cued_min_activation）→ 共鸣分随激活
+        # 递增。纪律：共鸣只改**排序与锚点选择**——"共享锚点"这一硬
+        # 前提不变，情绪不连接任何原本没有共同邻居的节点对（§4.5：
+        # 提高可发现性，不代替关联依据）。开关关=行为与改动前一致。
+        _acfg = ctx.get("config") or {}
+        _emo_assoc_on = bool(_acfg.get(
+            "emotion_association_enabled", True))
+        _emo_thr = float(_acfg.get("emotion_cued_min_activation", 0.3))
+
+        def _anchor_score(c):
+            nd = kg.nodes.get(str(c))
+            if nd is None:
+                return 0.0
+            if _emo_assoc_on and (nd.extra_attrs or {}).get(
+                    "type") == "emotion" \
+                    and float(nd.activation or 0.0) >= _emo_thr:
+                return round(0.30 + 0.70 * min(
+                    1.0, float(nd.activation or 0.0) / 1.5), 3)
+            return 0.30
+
         for i, a in enumerate(hot):
             for b in hot[i + 1:]:
                 if b in nb.get(a, set()):
@@ -1308,20 +1330,53 @@ def _emerge_hypotheses(ctx, max_new=1):
                 common = [c for c in common if c != a and c != b
                           and _anchor_ok(c)]
                 if common:
-                    pairs.append((a, b, common[0]))
-        for a, b, anchor in pairs[:max_new]:
+                    _bs = max(common, key=_anchor_score)
+                    pairs.append((a, b, _bs, _anchor_score(_bs)))
+        # 共鸣强的对优先（其余保持发现顺序的稳定排序）；情感锚点假设
+        # 与结构锚点假设同一账、同一后续闸，只是**来源性质**如实记档
+        pairs.sort(key=lambda p: -p[3])
+        # P5.14b 观测（轻量单行）：候选池 top3 的锚点性质与得分——
+        # 留给真实运行后判断"情绪锚是否挤压语义锚"（问题 C 的数据面）
+        if pairs and _emo_assoc_on:
+            try:
+                import fas_log as _fl
+                _top3 = [(str(a)[:10], str(b)[:10], _k, _s)
+                         for a, b, _k, _s in pairs[:3]]
+                _fl.get_logger(_fl.COGNITION).info(
+                    "assoc_candidates", "",
+                    top=[f"{x[0]}×{x[1]}:{x[2]}={x[3]}" for x in _top3],
+                    n_pairs=len(pairs))
+            except Exception:                    # noqa: BLE001
+                pass
+        for a, b, anchor, _ascore in pairs[:max_new]:
             hid = f"假设：{a}与{b}"
             if kg.get_node(hid) is not None:
                 continue
+            # 锚点性质记档（任务书 §5）：结构相似=共同语义邻居；
+            # 情绪共鸣=共享的**正在被感受的**情绪节点（引发边在场，
+            # 但依据是"这段情绪把两件远事都染过色"，性质不同源，
+            # 表达侧据此区分"发现"与"只对她有意义的联系"）。
+            _and = kg.nodes.get(str(anchor))
+            _is_emo = (_and is not None and (_and.extra_attrs or {}).get(
+                "type") == "emotion")
+            _akeep = ("emotion_resonance" if _is_emo and _ascore > 0.30
+                      else "structure")
+            _tx = (f"{a}与{b}都连着此刻正感受着的{anchor}——"
+                   f"像同一种心情下的两样东西，它们之间有什么联系吗？"
+                   if _akeep == "emotion_resonance" else
+                   f"{a}与{b}都关联{anchor}，它们之间是否有直接关系？")
             from graph_model import Node as _N, Edge as _E
             if not kg.add_node(_N(
                     id=hid, weight=0.3, label="declarative-episodic",
                     graph_space="episodic",
                     extra_attrs={"type": "hypothesis", "pair": [a, b],
                                  "anchor": anchor, "question": hid,
-                                 "confidence": 0.3, "source": "co_structure",
-                                 "text": f"{a}与{b}都关联{anchor}，"
-                                         f"它们之间是否有直接关系？"})):
+                                 "anchor_kind": _akeep,
+                                 "confidence": 0.3,
+                                 "source": ("emotion_resonance"
+                                            if _akeep == "emotion_resonance"
+                                            else "co_structure"),
+                                 "text": _tx})):
                 continue
             # 假设关联腿显式打标（复用 extra_attrs，无 schema 变更）：
             # _hebbian 据此执行"无新证据不强化"门；边本身保留、
@@ -1331,7 +1386,8 @@ def _emerge_hypotheses(ctx, max_new=1):
             kg.add_edge(_E(src=b, dst=hid, relation="相关", weight=0.4,
                            extra_attrs={"hypothesis_leg": True}))
             created.append(hid)
-            logger.info("[Act] 假设浮现：%s（锚点=%s）", hid[:40], anchor)
+            logger.info("[Act] 假设浮现：%s（锚点=%s，性质=%s，锚分=%s）",
+                        hid[:40], anchor, _akeep, _ascore)
     except Exception as e:                        # noqa: BLE001
         logger.debug("[Act] 假设生成失败（忽略）: %r", e)
     return created
