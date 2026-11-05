@@ -4799,7 +4799,14 @@ def render_cognitive_state(kg, ci=None, istate=None, said_recent=None,
 # 这类**听觉**编造也被视觉证据放行。但用户发的是文字，她没有任何听觉输入：
 # 声称"听见"必须有听觉证据（ear_/asr），眼睛看得见屏幕不等于耳朵听见你。
 _PERCEPTION_VISUAL_RE = re.compile(
-    r"路过|看到|看见|盯着|眼前|旁边站|站在.{0,6}旁边|屏幕上在放")
+    # P5.19 min0：强观察词（单义）恒算声称；多义词（路过/旁边站等）
+    # 只在第一人称在场时算——"它只是路过"（风的隐喻）、"时间路过"
+    # 不是观察声称（红队 R3 实锤误伤：抽象主语+多义动词）。
+    # 单义强词与多义词分列，检测能力不退化（红队 B1 组仍全拦）。
+    r"看到|看见|盯着|眼前")
+_PERCEPTION_VISUAL_POLY_RE = re.compile(
+    r"路过|旁边站|站在.{0,6}旁边|屏幕上在放")
+_PERCEPTION_FIRST_PERSON_RE = re.compile(r"[我咱]")
 _PERCEPTION_AUDITORY_RE = re.compile(
     r"听到|听见|耳边|声音|听起来|话音|语气|动静|那声|一声叹息")
 _SENSORY_WINDOW_S = 2 * 3600     # 近 2 小时内有对应感官记录才算"在场"
@@ -4811,7 +4818,9 @@ def _claims_perception(text: str) -> set:
     （集合真值性兼容旧的 bool 用法：非空即 truthy。）"""
     s = str(text or "")
     m = set()
-    if _PERCEPTION_VISUAL_RE.search(s):
+    _first = bool(_PERCEPTION_FIRST_PERSON_RE.search(s))
+    if (_PERCEPTION_VISUAL_RE.search(s)
+            or (_first and _PERCEPTION_VISUAL_POLY_RE.search(s))):
         m.add("visual")
     if _PERCEPTION_AUDITORY_RE.search(s):
         m.add("auditory")
