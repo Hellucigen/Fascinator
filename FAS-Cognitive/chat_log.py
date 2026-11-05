@@ -103,6 +103,10 @@ class ChatLog:
             "user_input": str(user_input).strip(),
             "system_response": str(system_response).strip() if system_response else None,
             "curiosity": bool(curiosity),
+            # P5.19 min2：system_response 是**说出的话**（utterance），
+            # 不是所言之事发生的证据（event）。下游上下文组装据此区别
+            # 对待；旧行缺字段时组装侧一律保守按 utterance 解释。
+            **({"epistemic": "utterance"} if system_response else {}),
         }
 
         if curiosity_question:

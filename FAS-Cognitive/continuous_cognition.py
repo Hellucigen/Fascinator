@@ -2387,7 +2387,14 @@ class ContinuousCognition:
                 if ui and not ui.startswith(("(主动)", "(FAS")):
                     lines.append(f"- {tm} 用户说：{ui[:90]}")
                 if sr:
+                    # P5.19 min2：旧行无 epistemic 字段一律保守按
+                    # utterance（她说过≠事情发生过）——风事件实证：
+                    # 17:08 的幻觉回复 2 分钟后被她自己当作观察续写。
                     lines.append(f"- {tm} 我答：{sr[:90]}")
+            if lines:
+                lines = ["（以下为我方与用户的发言原文。'我答/我主动说过'"
+                         "是我的话，只证明我说过，不证明所说内容真的"
+                         "发生过；环境/经历细节以真实记录段为准）"] + lines
             return lines or None
         except Exception:                            # noqa: BLE001
             return None
