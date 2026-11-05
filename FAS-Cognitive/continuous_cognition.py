@@ -3084,6 +3084,7 @@ class ContinuousCognition:
         # 保留标点原样切分：只丢被判无据的那几句，句读不动
         parts = re.split(r"([。！？!?…；;\n])", str(text))
         kept, dropped = [], []
+        _env_on = bool(self.cfg.get("env_grounding_enabled", True))
         for i in range(0, len(parts), 2):
             s = parts[i]
             punct = parts[i + 1] if i + 1 < len(parts) else ""
@@ -3091,6 +3092,22 @@ class ContinuousCognition:
                                                      thr, ming):
                 dropped.append(s.strip()[:40])
                 continue
+            # P5.19 min1 第二遍：经历域无命中后再查环境断言（同一函数
+            # 同一次调用，被动/主动共用同一 ENV 判据——杜绝两套标准）
+            if s.strip() and _env_on:
+                _ek = _env_claims_sentence(s.strip())
+                if _ek and not _env_evidence_ok(self.kg, _ek):
+                    dropped.append("ENV:" + s.strip()[:36])
+                    try:
+                        import fas_log
+                        fas_log.get_logger(fas_log.COGNITION).info(
+                            "reply_gate", "env_grounding_strip",
+                            outcome="env_grounding_strip",
+                            kinds=",".join(sorted(_ek)),
+                            sentence=s.strip()[:60])
+                    except Exception:                # noqa: BLE001
+                        pass
+                    continue
             kept.append(s + punct)
         if not dropped:
             return text
@@ -3541,6 +3558,30 @@ class ContinuousCognition:
                 text = _clean
         except Exception as _pve:                    # noqa: BLE001
             logger.debug("[CC] 归属核验跳过: %r", _pve)
+
+        # ── P5.19 min1：当前环境断言对勘（ENV_NOW 闸）──────────
+        # 2026-11-05 风事件实锤：无感官源的"风在东南30米/树梢正吹"
+        # 类现在时环境断言从所有既有防线射程外溜出并自我续写。
+        # 动作与 G1/G4 同族：命中先逐句剔除；剔空/残句→整条弃权
+        # （不投递、登记 veto 指纹，念头留在账上）。hedge/疑问/
+        # 回忆形态不拦——拦的是"冒充观察的断言"，不是环境话题。
+        if bool(self.cfg.get("env_grounding_enabled", True)):
+            try:
+                _ekinds = _claims_environment(text)
+                if _ekinds and not _env_evidence_ok(self.kg, _ekinds):
+                    _eclean, _edrop = _env_strip(text, self.kg, True)
+                    if _edrop:
+                        logger.warning(
+                            "[CC] 环境断言无感官证据 → %s: %s | %s",
+                            "弃权" if len(_eclean.strip()) < 8 else "剔除",
+                            ci.id,
+                            " || ".join("%s(%s)" % d for d in _edrop))
+                        if len(_eclean.strip()) < 8:
+                            self._register_veto_fp(_fp)
+                            return False
+                        text = _eclean
+            except Exception as _ee:                 # noqa: BLE001
+                logger.debug("[CC] ENV 闸跳过: %r", _ee)
 
         now = time.time()
         # 定稿成功 → 清掉这份材料的失败退避记录（不留陈旧抑制）
@@ -4810,6 +4851,100 @@ _PERCEPTION_FIRST_PERSON_RE = re.compile(r"[我咱]")
 _PERCEPTION_AUDITORY_RE = re.compile(
     r"听到|听见|耳边|声音|听起来|话音|语气|动静|那声|一声叹息")
 _SENSORY_WINDOW_S = 2 * 3600     # 近 2 小时内有对应感官记录才算"在场"
+
+
+# ── P5.19 min1：当前环境断言（ENV_NOW）识别与证据对勘 ──────────
+# 原则：环境话题本身合法（她可以想风、问风、比喻风）；只有把
+# "此刻物理环境"说成**事实断言**才需要证据。识别入口不是动词表——
+# 无动词现在时断言（"风在东南方向""树梢正在摇晃"）恰是事故原形。
+# 证据分档（精度核验）：
+#   space  方位/距离/精确测量 → 需空间感知源，当前恒不存在 → 恒拒
+#   body   温度/湿度/气味/触觉 → 不可能模态（has_physical_body 同族
+#          本体边界）→ 恒拒
+#   env    泛化环境状态（有风/树摇/外面有人）→ 近 2h 真实视觉记录
+#          （复用 _has_recent_sensory_evidence；模型文本永不入证据池）
+# hedge/疑问/过去/回忆形态不算断言（想象、比喻、询问、回忆全放行）。
+_ENV_SUBJECT_RE = re.compile(
+    r"风|雨|雪|霜|雾|湿度|气温|空气|味道|气味|香|臭|天[气空]|光线|阳光|月光"
+    r"|(树|草|花)[梢叶子]?|云|街道|巷子|窗外|屋外|门外|外面|院子里|屋里|屋内|房间里"
+    r"|脚步声|人声|钟[声]?|铃[声]?")
+_ENV_PAST_RE = re.compile(
+    r"那时|当时|以前|过去|那天|昨天|上次|曾经|记得|想起|刚才|刚刚")
+_ENV_HEDGE_RE = re.compile(
+    r"要是|如果|假如|或许|也许|大概|可能|想象|梦见|听说|像|仿佛|似的|愿|"
+    r"希望|想要|想去|会不会|难道|据说")
+_ENV_QUESTION_RE = re.compile(r"[？?]|吗|呢[？?]?$")
+_ENV_SPACE_RE = re.compile(
+    r"[东南西北]{1,2}方向|[东南西北]边|往[东南西北]|离.{0,8}?\d{1,4}\s*米"
+    r"|[\d]{1,4}\s*米|[一二两三四五六七八九十百]+\s*米|\d{1,3}\s*度"
+    r"|[东南西北]\s*[方角]?\s*(吹|来|去)")
+_ENV_BODY_RE = re.compile(
+    r"闻|味道|气味|冷|热|烫|潮[湿]|湿度|风吹[到在]|(皮肤|脸上|身上)"
+    r".{0,8}(凉|暖|热|湿)")
+
+
+def _env_claims_sentence(s: str) -> set:
+    """单句是否构成"当前物理环境事实断言"→ 所需证据档集合（空=不 claim）。"""
+    s = str(s or "")
+    if not _ENV_SUBJECT_RE.search(s):
+        return set()                       # 非环境话题：不在闸的射程
+    if _ENV_QUESTION_RE.search(s):
+        return set()                       # 询问=合法的不知道
+    if _ENV_PAST_RE.search(s):
+        return set()                       # 过去/回忆形态另案（G2 管经历）
+    _space = bool(_ENV_SPACE_RE.search(s))
+    _body = bool(_ENV_BODY_RE.search(s))
+    if _ENV_HEDGE_RE.search(s) and not _space and not _body:
+        return set()                       # 假设/比喻/愿望框架放行
+    # 精确参数与身体模态**不因 hedge 豁免**："大概30米"仍是距离观察
+    out = set()
+    if _space:
+        out.add("space")
+    if _body:
+        out.add("body")
+    if not out:
+        out.add("env")
+    return out
+
+
+def _claims_environment(text: str) -> set:
+    """段落版：任一句有环境断言即返回证据档并集。"""
+    out: set = set()
+    for part in re.split(r"[。！？!?…；;\n]", str(text or "")):
+        out |= _env_claims_sentence(part)
+    return out
+
+
+def _env_evidence_ok(kg, kinds: set) -> bool:
+    """分档对勘：space/body=本体与接口边界（恒无证据源）；
+    env=近 2h 真实视觉记录。模型生成文本、聊天历史永不作为证据。"""
+    if "space" in kinds or "body" in kinds:
+        return False
+    if "env" in kinds:
+        return bool(_has_recent_sensory_evidence(kg, "visual"))
+    return True
+
+
+def _env_strip(text: str, kg, enabled: bool = True):
+    """被动逐句剔除版（同 strip_ungrounded 语义）：返回 (cleaned, dropped)。"""
+    if not enabled or not text:
+        return text, []
+    parts = re.split(r"([。！？!?…；;\n])", str(text))
+    kept, dropped = [], []
+    for i in range(0, len(parts), 2):
+        s = parts[i]
+        punct = parts[i + 1] if i + 1 < len(parts) else ""
+        kinds = _env_claims_sentence(s)
+        if kinds and not _env_evidence_ok(kg, kinds):
+            dropped.append((s.strip()[:60], sorted(kinds)))
+            continue
+        kept.append(s + punct)
+    if not dropped:
+        return text, dropped
+    cleaned = "".join(kept).strip()
+    if len(cleaned) < 8:
+        return text, dropped       # 残句保护（答复优先，同 P5.17 语义）
+    return cleaned, dropped
 
 
 def _claims_perception(text: str) -> set:
