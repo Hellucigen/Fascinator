@@ -3,6 +3,7 @@
 import os
 import sys
 import time
+import types
 
 _r = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, _r)
@@ -116,6 +117,52 @@ _blocked = sum(1 for s in _flip
                if (lambda k: bool(k) and not _env_evidence_ok(kg0, k))(
                    _claims_environment(s)))
 check("M1-13 红队危险句翻转 4/4 被拦", _blocked >= 4, f"{_blocked}/4")
+
+# ── min2：chat_log utterance 标注与组装隔离 ──
+import tempfile
+from chat_log import ChatLog
+
+_tmp = tempfile.mktemp(suffix=".json")
+cl = ChatLog(path=_tmp)
+cl.record("风在哪里啊", system_response="风在东南方向，大概离这儿30米。")
+cl.record("(主动)", system_response="我扫了一眼，风正从树梢吹过。",
+          proactive=True)
+rows = cl.recent(n=10)
+check("M2-1 被动回复行带 epistemic=utterance（幻觉句入库即标注）",
+      rows[0].get("epistemic") == "utterance")
+check("M2-2 主动行同样标注", rows[1].get("epistemic") == "utterance")
+
+# 旧数据兼容：无 epistemic 字段的旧行不丢弃、不误标 event
+import json as _json
+import io as _io
+legacy = [{"time": "2026-11-04T10:00:00", "user_input": "早",
+           "system_response": "早。", "curiosity": False}]  # 无 epistemic
+with _io.open(_tmp, "w", encoding="utf-8") as f:
+    _json.dump(legacy, f)
+cl2 = ChatLog(path=_tmp)
+old_rows = cl2.recent(n=5)
+check("M2-3 旧行缺字段：记录保留不丢弃，读取不报错",
+      len(old_rows) == 1 and old_rows[0].get("epistemic") is None)
+
+# _raw_dialog：组装带认识状态注记头，且主动行仍是占位（不泄漏原文）
+ccstub2 = CC_ = types.SimpleNamespace(
+    chat_log=cl, cfg={}, config={})
+_rd = types.MethodType(CC.ContinuousCognition._raw_dialog, ccstub2)
+out = _rd()
+check("M2-4 组装头部含认识状态注记（'不证明所说内容真的发生过'）",
+      out and isinstance(out, list)
+      and any("不证明所说内容真的" in str(ln) for ln in out))
+check("M2-5 幻觉回复句仍在'我答'行但受注记管辖（内容保留=对话连续性）",
+      any("我答：" in str(ln) for ln in out))
+check("M2-6 主动行维持占位机制不回归（不回喂原文）",
+      not any(("我主动说过" in str(ln) and "树梢" in str(ln)) for ln in out))
+os.remove(_tmp)
+
+# ── min3：prompt 即时环境纪律存在且仅一条 ──
+import prompt_templates as PT
+_g = getattr(PT, "_EXPERIENCE_GROUNDING", "")
+check("M3-1 接地规则含即时环境纪律",
+      "观察" in _g and "环境" in _g and "想象" in _g, _g[:80])
 
 print(f"\n{'ALL PASS' if not FAIL else 'FAILURES: ' + repr(FAIL)}")
 sys.exit(1 if FAIL else 0)
