@@ -6,10 +6,19 @@
 import os
 import sys
 import copy
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import logging
 logging.disable(logging.WARNING)
+
+# 数据隔离（2026-11-23）：本测试用真 ActionManager，而它会把每次结算
+# 无条件追加到 data/action_history.jsonl。历史上此处漏传 data_dir，
+# 导致 mock 执行器的假动作（gather_resource:oak_log / no_block_nearby）
+# 混入生产台账，被 prompt 当成"她真实做过的事"喂给 LLM。
+# 与项目其它测试一致，把台账指向临时目录。
+_TEST_DATA_DIR = os.path.join(tempfile.gettempdir(), "fas_test_goal_planner")
+os.makedirs(_TEST_DATA_DIR, exist_ok=True)
 
 from graph_model import KnowledgeGraph, Node, Edge
 from self_graph import bootstrap_self, current_goal
@@ -181,7 +190,7 @@ def drain(am, n=4):
 def wire(kg):
     """真 ActionManager + 计划器结算链（生产接线同款）。"""
     emb = Emb()
-    am = ActionManager(embodiment=emb, kg=kg)
+    am = ActionManager(embodiment=emb, kg=kg, data_dir=_TEST_DATA_DIR)
     am.on_settled = lambda a, r, s, n=None: gp.on_settled(
         kg, a, r, s, CFG_ON)
     return am, emb
@@ -480,4 +489,7 @@ check("15b 不可采分支被排除后走 smelt 备选（计划含 smelt 步）"
       str(plan_n))
 
 print("\n" + ("ALL PASS" if not FAILURES else f"FAILED: {FAILURES}"))
-sys.exit(1 if FAILURES else 0)
+# 仅在直接运行时用退出码报错；被 pytest 收集时模块级 sys.exit 会触发
+# INTERNALERROR（SystemExit: 0），让整个收集阶段中断。
+if __name__ == "__main__":
+    sys.exit(1 if FAILURES else 0)

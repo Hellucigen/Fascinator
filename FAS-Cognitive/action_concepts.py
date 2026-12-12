@@ -123,6 +123,36 @@ CAMERA_FAST_RE = re.compile(
     r"(?=(?:.|\n)*(看看|看一下|看一眼|瞧一?下|瞧一眼|识别|读一下))"
     r"(?=(?:.|\n)*(摄像头|相机|镜头))", re.I)
 
+# ── QQ 动作域（2026-11-10）：napcat 动作的用户命令快速入口 ──
+# 目标裁决（戳谁/赞谁/发到哪）在执行器层经 qq_owner_uin/qq_default_target
+# 兜底，概念层不绑人；缺目标由执行器如实拒绝。模式收紧，宁缺勿滥：
+# 误触发的代价是真实 QQ 侧副作用（风控 + 骚扰）。
+QQ_POKE_FAST_RE = re.compile(
+    r"^戳(一?下|戳)?我(吧|呀|嘛)?$|戳戳我|给我(一)?戳"
+    r"|在QQ上戳(一?下)?我|戳一戳我"
+    # 显式否定形式也命中（resolver 否定优先路径记录 refusal——"知道但不做"）
+    r"|别(再)?戳(一?下)?我|不要(再)?戳我", re.I)
+
+QQ_SEND_LIKE_FAST_RE = re.compile(
+    r"^(给我|帮我|替我)?(点|刷)(个|一下|一排)?赞$|赞我(一下)?"
+    r"|给我( QQ | qq )?点赞|帮我点赞"
+    r"|别(再)?(给我)?(点|刷)?赞|不要(再)?(给我)?点赞", re.I)
+
+QQ_SEND_STICKER_FAST_RE = re.compile(
+    r"(发|来)(一)?(个|张)(表情包|表情|图片|图)(吧|呀|嘛)?$"
+    r"|来点表情包|斗图", re.I)
+
+QQ_SET_STATUS_FAST_RE = re.compile(
+    r"把(你|自己)的状态(改|设|换)(成|为|一下)|换个(在线)?状态"
+    r"|设置(一下)?(你的)?状态", re.I)
+
+QQ_MSG_HISTORY_FAST_RE = re.compile(
+    r"(翻|查|看)一?下(我们|咱们)?的?聊天记录|(翻|查)一下记录"
+    r"|看看(我们的)?聊天记录", re.I)
+
+QQ_GROUP_SIGN_FAST_RE = re.compile(
+    r"群签到|在群里(打?个?)?签到|给.{0,8}群签到|去群里(打个卡|签到)", re.I)
+
 CONNECT_FAST_RE = re.compile(
     # 原 app.py 世界接入会话块正则原文，2026-09-21 降级为概念快速入口：
     # 识别"进入世界"这一动作语义，参数裁决（端口）在 action_resolver，
@@ -296,6 +326,58 @@ _CONCEPT_LIST = [
                           "帮我看看摄像头", "摄像头里有什么", "看看镜头",
                           "摄像头现在拍到什么", "用摄像头看看现在的情况"],
         optional_params=["camera_index"], negation="refuse"),
+
+    # ── QQ 动作域（2026-11-10）：napcat 动作能力；目标在执行器层裁决 ──
+    # inline:qq_action → app 管线 QQ 消费块 → qq_channel.send_action
+    # （三层闸门默认关；结果只到 accepted=napcat 受理，不虚构送达）。
+    # 全部 required_params 留空：目标缺省走 qq_owner_uin/qq_default_target，
+    # 缺失时执行器如实拒绝——不猜目标。
+    ActionConcept(
+        "QQ_POKE", "戳一戳", "qq", "inline:qq_action",
+        description="在 QQ 上戳一戳用户（好友戳一戳动作）。"
+                    "动作概念 戳一戳 QQ_POKE",
+        fast_patterns=[QQ_POKE_FAST_RE],
+        seed_expressions=["戳戳我", "戳我一下", "在QQ上戳戳我", "给我戳一下",
+                          "戳一戳我"],
+        optional_params=["user_id", "group_id"], negation="refuse"),
+    ActionConcept(
+        "QQ_SEND_LIKE", "点赞", "qq", "inline:qq_action",
+        description="在 QQ 上给用户的主页点赞（好友点赞动作，有冷却）。"
+                    "动作概念 点赞 QQ_SEND_LIKE",
+        fast_patterns=[QQ_SEND_LIKE_FAST_RE],
+        seed_expressions=["给我点个赞", "帮我点赞", "赞我一下", "刷个赞"],
+        optional_params=["user_id", "times"], negation="refuse"),
+    ActionConcept(
+        "QQ_SEND_STICKER", "发表情包", "qq", "inline:qq_action",
+        description="在 QQ 上给用户发一张表情包/图片（需要可用的图片素材）。"
+                    "动作概念 发表情包 QQ_SEND_STICKER",
+        fast_patterns=[QQ_SEND_STICKER_FAST_RE],
+        seed_expressions=["发个表情包", "来张表情包", "发张图给我", "来点表情包",
+                          "跟你斗图"],
+        optional_params=["user_id", "file"], negation="refuse"),
+    ActionConcept(
+        "QQ_SET_STATUS", "设置状态", "qq", "inline:qq_action",
+        description="修改 QQ 在线状态或设置自定义状态文案。"
+                    "动作概念 设置状态 QQ_SET_STATUS",
+        fast_patterns=[QQ_SET_STATUS_FAST_RE],
+        seed_expressions=["把你的状态改成忙碌", "换个状态", "设置一下你的状态",
+                          "改成隐身"],
+        optional_params=["status", "text"], negation="refuse"),
+    ActionConcept(
+        "QQ_MSG_HISTORY", "翻聊天记录", "qq", "inline:qq_action",
+        description="拉取与用户的 QQ 历史消息（查询类；结果进本轮上下文，"
+                    "不直接写长期记忆）。动作概念 翻聊天记录 QQ_MSG_HISTORY",
+        fast_patterns=[QQ_MSG_HISTORY_FAST_RE],
+        seed_expressions=["翻一下我们的聊天记录", "查一下聊天记录",
+                          "看看聊天记录", "翻翻记录"],
+        optional_params=["user_id", "count"], negation="refuse"),
+    ActionConcept(
+        "QQ_GROUP_SIGN", "群签到", "qq", "inline:qq_action",
+        description="在 QQ 群里签到（需要群号，缺了就向用户要）。"
+                    "动作概念 群签到 QQ_GROUP_SIGN",
+        fast_patterns=[QQ_GROUP_SIGN_FAST_RE],
+        seed_expressions=["去群里签到", "在群里打个卡", "群签到一下"],
+        optional_params=["group_id"], negation="refuse"),
 ]
 
 for _c in _CONCEPT_LIST:

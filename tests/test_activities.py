@@ -71,7 +71,14 @@ def mk_ctx(td, kg, engine, busy=False, gaps=False, cur=None, lib=None):
            "activity_forum_feeds": [],  # 旧场景纯净：论坛语义由 continuity B 组专测
            "living_loop_daily_web_budget": 40,
            "living_loop_max_activities_open": 1,
-           "living_loop_max_web_per_activity": 6}
+           "living_loop_max_web_per_activity": 6,
+           # 2026-11-15 P5 后活动版图隔离：本文件测音乐/浏览/sts2 的机制
+           # 与优先级；常驻生活/治理批各有专属套件（new_activities/
+           # projects_sources/digestion 等），此处默认全关。
+           "activity_digest": False, "activity_n2": False,
+           "activity_wiki": False, "activity_track": False,
+           "activity_sediment": False, "activity_cross_relate": False,
+           "activity_intake": False}
     return {"config": cfg, "kg": kg, "engine": engine,
             "curiosity": cur or NoCuriosity(),
             "busy": lambda: busy, "has_gaps": gaps,
@@ -106,7 +113,16 @@ check("A1 busy 时连最高分的调研都不启动", r["activity"] is None
 
 # ══ A2 无事可做 = 合法安静（不强迫产出）══
 td, kg, eng = mk_env()
-r = AC.beat(mk_ctx(td, kg, eng))
+_c2 = mk_ctx(td, kg, eng)
+# 2026-11-15 P5 后活动版图：digest/n2/sediment/cross_relate 等常驻生活
+# 与治理批加入——"无事可做"场景需显式关闭全部常驻活动（各自有开关），
+# 才回到"安静"判定面（music/browse/sts2 在空环境本就不启动）。
+_c2["config"].update({"activity_digest": False, "activity_n2": False,
+                      "activity_wiki": False, "activity_track": False,
+                      "activity_sediment": False,
+                      "activity_cross_relate": False,
+                      "activity_intake": False})
+r = AC.beat(_c2)
 check("A2 无缺口/无库/无好奇 → 安静", r["activity"] is None
       and r["why"] == "nothing_worth_doing", str(r))
 

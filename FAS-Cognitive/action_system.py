@@ -958,6 +958,20 @@ class ActionManager:
         try:
             _base = f"行动_{int(time.time() * 1000) % 10**9}"
             with self.kg._lock:
+                # 表达溯源（M6）：basis 首位通常是 CI——把它的
+                # source_act（原始材料/规律节点）与种类带走
+                _trace = {}
+                for _b in (action.get("reason") or [])[:1]:
+                    _bn = self.kg.nodes.get(str(_b))
+                    if _bn is None:
+                        continue
+                    _bea = _bn.extra_attrs or {}
+                    if _bea.get("source_act"):
+                        _trace["trace_source_act"] = \
+                            str(_bea["source_act"])
+                        _trace["trace_kind"] = str(
+                            _bea.get("digestion_type")
+                            or _bea.get("kind") or "")
                 nid = _base
                 _i = 1
                 while nid in self.kg.nodes:      # 同毫秒双留痕不互踩（撞 id 会静默合并）
@@ -980,6 +994,12 @@ class ActionManager:
                         "basis": action.get("reason", []),
                         "source": action.get("source"),
                         "created": now_str(),
+                        # 表达溯源链（M6 2026-11-21）：CI 会被 _prune_history
+                        # 按 MAX_CI_NODES 物理淘汰——行动节点若只留 basis=[ci]，
+                        # 表达→CI→规律→见证经历 的追溯随淘汰断裂。把 CI 的
+                        # source_act（digestion/induction 的原始材料）与种类烙
+                        # 进行动节点，表达史的可追溯性不再依赖 CI 存活。
+                        **_trace,
                     }))
                 for b in (action.get("reason") or [])[:3]:
                     if b in self.kg.nodes:

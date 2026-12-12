@@ -1,4 +1,10 @@
-# Action/__init__.py — Action 节点执行代码集中管理
+# action_registry/__init__.py — Action 节点执行代码集中管理
+#
+# 2026-11-04 更名：原目录名 `Action`（大写）与同级的 `actions/`（小写，
+# 内含 web_search / file_action / action_engine）只差大小写。Windows
+# 默认 NTFS 不区分大小写，两个包在全新 clone 时会合并成一个，
+# `from Action import ...` 直接 ImportError——本机碰巧开了目录级大小写
+# 敏感才没炸。改成 action_registry 后语义也更准确（这是执行函数注册表）。
 # ============================================================================
 # 所有 procedural 节点的 execution 代码都放在此目录中。
 # 每个 action 一个 .py 文件，函数签名统一为:
@@ -41,7 +47,7 @@ def get_action_func(node_id: str):
     if "." in func_path:
         module_name, func_name = func_path.rsplit(".", 1)
         try:
-            mod = importlib.import_module(f"Action.{module_name}")
+            mod = importlib.import_module(f"action_registry.{module_name}")
             return getattr(mod, func_name, None)
         except Exception as e:
             logger.warning(f"[Action] 加载失败: {func_path} ({e})")
@@ -49,7 +55,7 @@ def get_action_func(node_id: str):
     else:
         # 无 "." 前缀，函数在 Action 包自身 (__init__.py)
         try:
-            mod = importlib.import_module("Action")
+            mod = importlib.import_module("action_registry")
             return getattr(mod, func_path, None)
         except Exception as e:
             logger.warning(f"[Action] 加载失败: {func_path} ({e})")
@@ -83,7 +89,7 @@ def discover_actions():
             continue
         mod_name = fname[:-3]  # 去掉 .py
         try:
-            importlib.import_module(f"Action.{mod_name}")
+            importlib.import_module(f"action_registry.{mod_name}")
             logger.debug(f"[Action] 发现模块: {mod_name}")
         except Exception as e:
             logger.warning(f"[Action] 导入失败: {mod_name} ({e})")

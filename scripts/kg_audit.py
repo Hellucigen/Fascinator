@@ -70,7 +70,6 @@ def main():
                 if y not in comp:
                     comp[y] = cid
                     stack.append(y)
-        comps = comps if False else None
     comp_sizes = Counter(comp.values())
     biggest = comp_sizes.most_common(1)[0] if comp_sizes else (0, 0)
     small_comps = sum(1 for c, k in comp_sizes.items()

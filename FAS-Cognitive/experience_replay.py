@@ -296,6 +296,9 @@ class ExperienceReplay:
                      f"重放 {len(per)} 条经验",
                      candidates=len(cands), replayed=len(per),
                      seeds=n_seeds, lit=self._stats["lit"],
+                     # 注意：lit 为**进程生命周期累计**口径（_stats 持久化
+                     # 累加，非单批点亮数——单批明细见 replay_item DEBUG
+                     # 事件或 per[]。审计 P0 复核时勿按单批解读。
                      hebb_up=yield_hebb, reach_delta=yield_reach,
                      new_edges=new_edges, promoted=len(promoted_total),
                      yielded=bool(yielded),
@@ -369,12 +372,20 @@ class ExperienceReplay:
         return cold, hot
 
     def _watch_edges(self, seeds):
-        """种子一跳邻域：节点集 + (src,dst,rel,weight) 快照。规模有界。"""
+        """种子一跳邻域：节点集 + (src,dst,rel,weight) 快照。规模有界。
+
+        O7（2026-11-29 性能审计）：旧实现全量扫 kg.edges（19.4 万条/次，
+        每批 ≤3 次种子 × 前后共 6 次）；改走 _out_index/_in_index 邻接索引，
+        每种子 O(出度+入度)。200 边帽保留；与旧实现的差异仅是"帽截断时
+        保留哪 200 条"的遍历顺序（本函数只服务 lit/hebb_up 遥测计量，
+        学习路径在 engine.diffuse_from 内，不受影响）。"""
         nodes, edges = set(), []
         seen = set()
+        out_idx = getattr(self.kg, "_out_index", None)
+        in_idx = getattr(self.kg, "_in_index", None)
         with self.kg._lock:
-            for e in self.kg.edges:
-                if e.src in seeds or e.dst in seeds:
+            for s in seeds:
+                for e in (out_idx or {}).get(s, ()):
                     nodes.add(e.src)
                     nodes.add(e.dst)
                     key = (e.src, e.dst, e.relation)
@@ -382,26 +393,48 @@ class ExperienceReplay:
                         seen.add(key)
                         edges.append((e.src, e.dst, e.relation,
                                       float(e.weight)))
+                    if len(edges) > 200:
+                        break
+                if len(edges) > 200:
+                    break
+                for e in (in_idx or {}).get(s, ()):
+                    nodes.add(e.src)
+                    nodes.add(e.dst)
+                    key = (e.src, e.dst, e.relation)
+                    if key not in seen:
+                        seen.add(key)
+                        edges.append((e.src, e.dst, e.relation,
+                                      float(e.weight)))
+                    if len(edges) > 200:
+                        break
                 if len(edges) > 200:
                     break
         nodes.update(seeds)
         return {"nodes": list(nodes), "edges": edges}
 
     def _reach(self, seeds):
-        """有界 BFS（关系双向、忽略类型）：种子可达节点数。"""
+        """有界 BFS（关系双向、忽略类型）：种子可达节点数。
+
+        O7：旧实现先 O(E) 全量建邻接 dict 再 BFS（19.4 万条/次，且 cap
+        600 在建完才生效）；改走邻接索引按层展开，cap 在搜索过程中即时
+        生效（提前剪枝）。可达集语义与旧实现逐层一致。"""
         depth = int(_g(self.cfg, "reach_depth"))
         cap = int(_g(self.cfg, "reach_cap"))
-        adj = {}
+        out_idx = getattr(self.kg, "_out_index", None)
+        in_idx = getattr(self.kg, "_in_index", None)
+        reach = set()
         with self.kg._lock:
-            for e in self.kg.edges:
-                adj.setdefault(e.src, []).append(e.dst)
-                adj.setdefault(e.dst, []).append(e.src)
-            reach = set()
             frontier = [s for s in seeds if s in self.kg.nodes]
             for _ in range(depth):
                 nxt = []
                 for nid in frontier:
-                    for nb in adj.get(nid, ()):
+                    for e in (out_idx or {}).get(nid, ()):
+                        nb = e.dst
+                        if nb not in reach and nb not in seeds:
+                            reach.add(nb)
+                            nxt.append(nb)
+                    for e in (in_idx or {}).get(nid, ()):
+                        nb = e.src
                         if nb not in reach and nb not in seeds:
                             reach.add(nb)
                             nxt.append(nb)

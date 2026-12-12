@@ -116,6 +116,10 @@ class EpisodicBuffer:
                 "importance": exp.importance,
                 "access_count": exp.access_count,
             })
+        # 无界结构上限（2026-11-29 性能审计）：遗忘账本只增不减——保留
+        # 最近窗口（摘要型观测数据，完整经历本体已从缓冲淘汰）。
+        if len(self._forgotten) > 1000:
+            self._forgotten = self._forgotten[-500:]
             self._experiences.remove(exp)
 
             logger.info(
@@ -155,6 +159,10 @@ class EpisodicBuffer:
                 "importance": experience.importance,
                 "access_count": experience.access_count,
             })
+            # 无界结构上限（2026-11-29 性能审计）：晋升账本有界化（晋升
+            # 本体已写入长期记忆/图谱，此处仅为观测记录）
+            if len(self._promotion_log) > 1000:
+                self._promotion_log = self._promotion_log[-500:]
 
             logger.info(
                 f"[Promotion] Promoted to Long-term Memory: "

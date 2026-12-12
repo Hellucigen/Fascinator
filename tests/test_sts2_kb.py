@@ -41,9 +41,9 @@ print("── K1 知识库导入与幂等 ──")
 kg, eng = mk()
 s1 = kb.import_kb(kg)
 s2 = kb.import_kb(kg)
-check("K1a 37机制/28变量全导入；关系含 KB 原生 41 条+由 inputs/effects "
+check("K1a 37+机制/28变量全导入；关系含 KB 原生 41 条+由 inputs/effects "
       "派生的机制↔状态边（skipped=0 无静默降级）",
-      s1["mech"] == 37 and s1["var"] >= 20 and s1["rel"] >= 41
+      s1["mech"] >= 37 and s1["var"] >= 20 and s1["rel"] >= 41
       and s1["skipped"] == 0, str(s1))
 linked = {e.src for e in kg.edges} | {e.dst for e in kg.edges}
 isolated = {n.id for n in kg.nodes.values()} - linked

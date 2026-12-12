@@ -14,6 +14,12 @@ from skills.base import Skill, register, res_ok, res_fail, res_pending
 from skills.observation import HOSTILE_ENTITIES, PASSIVE_ANIMALS
 from skills.inventory import choose_weapon, _inv_count
 
+# 2026-11-04 修：RestAfterCombat 里两处调用 EatFood()，但从未导入 ⇒
+# 食物 <18 时必然 NameError（战后休整技能一旦需要进食就崩）。
+# skills/__init__ 里 survival 先于 combat 加载，且 survival 不反向依赖 combat，
+# 故此处引入不产生循环导入。
+from skills.survival import EatFood
+
 
 @register
 class AttackEntity(Skill):

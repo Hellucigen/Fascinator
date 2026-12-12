@@ -305,7 +305,7 @@ def _failure_conflicts(kg, node_ids) -> list:
 
 def apply_bias(kg, engine, plan, cfg):
     """plan=[(node_id,value,hop)]。返回 handle；重复应用同图先清除旧句柄。"""
-    global _ACTIVE
+    # 不需要 global：本函数只对 _ACTIVE 做 pop/赋值（就地改字典），从不重绑定名字。
     key = id(kg)
     prev = _ACTIVE.pop(key, None)
     if prev is not None:

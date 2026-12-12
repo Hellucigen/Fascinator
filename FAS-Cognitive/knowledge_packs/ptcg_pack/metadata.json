@@ -1,9 +1,9 @@
 {
- "name": "ptcg_pack",
- "type": "semantic",
- "enabled": true,
- "priority": 8,
- "description": "PTCG 卡池/机制标签/策略概念（比赛工作区派生，许可证=仅限比赛用途；source 字段区分 engine/prior）",
- "author": "ptcg_sim",
- "version": "1.0"
+  "name": "ptcg_pack",
+  "type": "semantic",
+  "enabled": false,
+  "priority": 8,
+  "description": "PTCG 卡池/机制标签/策略概念（比赛工作区派生，许可证=仅限比赛用途；source 字段区分 engine/prior）",
+  "author": "ptcg_sim",
+  "version": "1.0"
 }

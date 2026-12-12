@@ -50,12 +50,32 @@ class ModTransport:
         return {"ok": False}
 
     def health(self):
+        """判活：优先 /state（2026-11-23 实测）。
+
+        STS2AIAgent v0.16.2 + game v0.113.1 的 /health 是超时死端点
+        （3s 无应答），而 /state 在主菜单即返回完整状态。此前 health()
+        只认 /health，导致 mod 已加载、桥已通却永远判 bridge_down——
+        表现为"游戏开着却不玩"。旧版 mod 的 /health 兼容保留，但只用
+        一次短请求，不进 _req 的 3 次重试（死端点会挂 9s）。
+        """
         try:
-            r = self._req("/health")
-            return bool((r.get("data") or {}).get(
-                "status") == "ready") if r else False
+            d = self.state()
+            if isinstance(d, dict) and d:
+                return True
         except Exception:                                # noqa: BLE001
-            return False
+            pass
+        try:
+            req = urllib.request.Request(self.base + "/health")
+            with urllib.request.urlopen(req, timeout=1.5) as r:
+                out = json.loads(r.read().decode("utf-8", "replace"))
+            if isinstance(out, dict):
+                if (out.get("data") or {}).get("status") == "ready":
+                    return True
+                if out.get("ok") is True:
+                    return True
+        except Exception:                                # noqa: BLE001
+            pass
+        return False
 
     def state(self):
         return self._req("/state")["data"]
@@ -116,12 +136,21 @@ def _map_state(d, game_kg):
     snap = {"hp": p.get("current_hp"), "block": p.get("block") or 0,
             "energy": p.get("energy") or 0, "max_hp": p.get("max_hp") or 75,
             "hand": [], "hand_idx": [], "status": {}, "enemies": enemies,
-            "turn": d.get("turn")}
+            "turn": d.get("turn"),
+            # 愚者双资源（v0.113.0+）：箭矢可射数 + 本回合旋律进度，
+            # 交给 situation_seed 播种；其余角色为空数组/0（无副作用）。
+            "arrows": p.get("arrows") or [], "melody": p.get("melody") or {}}
     idx = {}
     for h in c.get("hand") or []:
         name = h.get("name") or "?"
         text = h.get("resolved_rules_text") or ""
-        parsed = CP.parse(name, text, cost=h.get("energy_cost") or 0)
+        # 牌型（attack/skill/power）由 /state 直接给出：传进 parse 让
+        # parsed["type"] 不靠"有没有伤害效果"猜（能力牌无伤害会被误判
+        # 成 skill），再由 instantiate_card 连到类型机制节点，决策时
+        # 能力牌的"越早打越值"信号才能在图上流。
+        _ctype = str(h.get("card_type") or "").lower() or None
+        parsed = CP.parse(name, text, cost=h.get("energy_cost") or 0,
+                          ctype=_ctype)
         kb.instantiate_card(game_kg, parsed, name)
         eff = {"damage": 0, "hits": 1, "block": 0, "hp_cost": 0}
         for m in parsed.get("effects") or []:
@@ -136,13 +165,49 @@ def _map_state(d, game_kg):
                 eff["hp_cost"] += prm["amount"]
         snap["hand"].append(name)
         snap["hand_idx"].append(h["index"])
+        # 牌型随卡索引一并交给决策层（能力牌"越早打越值"的语义入口）
+        eff["ctype"] = _ctype or ""
         idx[name] = eff
     return snap, idx, {h["index"]: h for h in (c.get("hand") or [])}
 
 
+def should_yield(prev_screen, screen, quiet, user_touch):
+    """纯判定（2026-11-23）：会话内是否该因真人上手而让渡。
+    三条件缺一不可：有前一屏 + 画面变了 + 她连发多步没动作 + 外部
+    证实用户此刻在游戏窗口操作。抽成纯函数以便零网络单测。"""
+    return bool(prev_screen is not None and screen != prev_screen
+                and quiet >= 3 and user_touch)
+
+
+def should_wait_menu(avail, stuck, limit=12):
+    """纯判定（2026-11-23）：主菜单是否该再等存档加载，而非判推进失败弃权。
+    冷启动时 available_actions 可能暂时不含 continue_run/open_character_select
+    （空帧，或只有 switch_profile 等 UI 动作）——此时弃权会让游戏开在主菜单
+    没人玩（20:30/20:45 两次实测）。给 limit 步宽限；稳定态仍无开局/续局
+    动作、或已等够次数才返回 False（真走不下去）。抽纯函数以便零网络单测。"""
+    if any(a in (avail or []) for a in ("open_character_select",
+                                        "continue_run")):
+        return False                 # 有可用动作：交给 MAIN_MENU 分支直接推进
+    return stuck < limit
+
+
+def should_wait_transition(screen, stuck, limit=8):
+    """纯判定（2026-11-23）：选角/开局转场屏推进返回 False 时是否再等。
+
+    CHARACTER_SELECT 的 select_character/embark 常出现"动作已生效、但
+    ok=False"（界面正在切走）——21:14 实锤：会话第2步误判弃权，可游戏
+    其实已进 FOOL/floor1/EVENT，只是没人接着打。给几步宽限让下一帧
+    /state 切到新屏后走正常分支；真卡住（如确实无角色可选）等够 limit
+    仍弃权，不死等。抽纯函数以便零网络单测。"""
+    if screen not in ("CHARACTER_SELECT", "BUNDLE_SELECTION"):
+        return False
+    return stuck < limit
+
+
 def play_session(transport, game_kg, game_eng, budget_s=300.0,
                  max_steps=400, config=None, log=None,
-                 allow_embark=True, gaming_probe=None):
+                 allow_embark=True, gaming_probe=None,
+                 user_touch_probe=None):
     """跑一段活动：可选登船开局 → 决策出牌 → 直到 胜/败/预算尽/连接断。
     返回 {result, floor, turns, run_id, new_mechanics, steps}。
     result ∈ victory | defeat | aborted | yielded | unknown。"""
@@ -173,6 +238,9 @@ def play_session(transport, game_kg, game_eng, budget_s=300.0,
     new_mech = []
     cur = None
     quiet, last_n, prev_screen = 0, 0, None
+    menu_stuck = 0             # 主菜单冷启动等待计数（存档加载宽限）
+    trans_stuck = 0            # 选角/礼包转场等待计数（ok=False 误判宽限）
+    shop_stuck = 0             # 商店停滞计数（买完空转烧预算的兜底离场）
     _seen_screens = set()      # 观测（2026-10-17）：会话全程零日志=卡住只能猜
     if log:
         log("[sts2] 会话开始 budget=%.0fs max_steps=%d probe=%s"
@@ -204,19 +272,46 @@ def play_session(transport, game_kg, game_eng, budget_s=300.0,
             cur = d
             run_id = d.get("run_id") or run_id
             screen = d.get("screen")
-            if (prev_screen is not None and screen != prev_screen
-                    and quiet >= 3):
-                # 她连发三步没动手、画面却换了 → 有人在直接玩游戏：
-                # 保存并退出，把这局让给用户（save_and_quit 有存档语义，
-                # 不可用就体面离开，不硬抢）。
+            # 让渡判定（2026-11-23 修订）：旧版只看"她连续3步没动手
+            # 且画面变了"，误把战斗转场/CARDS_VIEW 等自然换屏当成真人
+            # 上手（18:54 实测：她在第83步进 CARDS_VIEW 后被误判让渡）。
+            # 现在必须**同时**满足：①连续多步零动作 ②画面变化
+            # ③外部注入的 user_touch_probe 证实前台确实是游戏窗口且
+            # 用户刚有键鼠输入。缺证据一律不让渡——宁可多看一眼，
+            # 不抢用户操作是底线，但"她自己没动"不等于"用户在玩"。
+            _user_touch = False
+            if user_touch_probe is not None:
+                try:
+                    _user_touch = bool(user_touch_probe())
+                except Exception:                   # noqa: BLE001
+                    _user_touch = False
+            if should_yield(prev_screen, screen, quiet, _user_touch):
+                # 真人上手实锤：保存并退出，把这局让给用户。
                 if "save_and_quit" in (d.get("available_actions") or []):
                     transport.action({"action": "save_and_quit"})
                 if log:
-                    log("[sts2] 检测到用户在操作游戏 → 保存退出，让渡对局")
+                    log("[sts2] 检测到用户真实输入+换屏 → 保存退出，让渡对局")
                 return {"result": "yielded",
                         "floor": (d.get("run") or {}).get("floor"),
                         "turns": None, "run_id": run_id,
                         "new_mechanics": new_mech, "steps": steps}
+            if screen != prev_screen:
+                menu_stuck = 0     # 换屏即视为推进成功，清掉旧屏的等待计数
+                trans_stuck = 0
+            # 商店停留上限：_advance_shop 买空/买不起时反复开合面板会空转
+            # （21:23 实锤：同屏 300+ 步烧光预算），超过即主动 proceed 离店，
+            # 局面保留续玩，不把整个会话预算耗死在一家店。
+            if screen == "SHOP":
+                shop_stuck += 1
+                if shop_stuck >= 20:
+                    if "proceed" in (d.get("available_actions") or []):
+                        transport.action({"action": "proceed"})
+                    if log:
+                        log("[sts2] 商店停留满%d步→主动离店（局面保留）"
+                            % shop_stuck)
+                    shop_stuck = 0
+            else:
+                shop_stuck = 0
             prev_screen = screen
             if log and screen not in _seen_screens:
                 _seen_screens.add(screen)
@@ -252,6 +347,60 @@ def play_session(transport, game_kg, game_eng, budget_s=300.0,
                         <= int((c.get("player") or {}).get("stars") or 0)]
                 best, tr = kb.decide_graph(game_kg, game_eng, snap, acts,
                                            idx)
+                # 用药决策（2026-11-23）：/state 给了 use_potion 与 run.potions
+                # （can_use/描述/目标），但旧 live 路径只构造 play_* 候选，
+                # 药水永不进入决策——三瓶药水躺到战败。这里把独立脚本
+                # scripts/live_sts2_play.py 已验证的图一元用药链接进来：
+                # 每瓶可用药水 + "保留"同为账本选项，parse_features 把药效
+                # 文本翻成语义流量，血量/来袭经激素与 GC 能量调制出分。
+                # 用药优先于出牌：用了就 continue 重开一拍再决策出牌
+                # （药水不耗能量不占节奏，先补状态再打牌）。
+                if "use_potion" in (d.get("available_actions") or []):
+                    mxp = int(snap.get("max_hp") or 75)
+                    hp_now = int(snap.get("hp") or 0)
+                    inc = sum(int(e.get("intent_damage") or 0) *
+                              max(1, int(e.get("intent_hits") or 1))
+                              for e in snap.get("enemies", []))
+                    lethal = inc >= hp_now or bool(
+                        c.get("end_turn_will_kill_player"))
+                    hp_r0 = hp_now / max(mxp, 1)
+                    popts, pmap = [], {}
+                    for pot in ((d.get("run") or {}).get("potions") or []):
+                        if not pot.get("can_use"):
+                            continue
+                        # 用药专属特征：力量/再生/格挡等真实药效词映射到
+                        # 对应价值源，残血/致命时生存类吃"生存资源"能量。
+                        fts, inh = kb.potion_features(pot, hp_r0, lethal)
+                        popts.append({"key": pot.get("index"),
+                                      "name": pot.get("name") or "?",
+                                      "feats": fts, "inhib": inh})
+                        pmap[pot.get("index")] = pot
+                    if popts:
+                        # "保留"选项：满血无威胁时留着更值；致命时留着
+                        # 没意义——加风险抑制让它自动让位给保命药水。
+                        _keep_inh = [("风险", 0.6)] if lethal else []
+                        popts.append({"key": "keep", "name": "保留药水",
+                                      "feats": [("延迟收益", 0.45),
+                                                ("机会成本", 0.35)],
+                                      "inhib": _keep_inh})
+                        pk, _trp = kb.decide_choice(
+                            game_kg, game_eng, "用药", popts,
+                            {"hp_r": hp_r0, "lethal": lethal,
+                             "inc": inc, "rich": 0.4})
+                        if pk and pk.get("key") != "keep":
+                            pot = pmap.get(pk["key"]) or {}
+                            body = {"action": "use_potion",
+                                    "option_index": pk["key"]}
+                            if pot.get("requires_target"):
+                                vi = pot.get("valid_target_indices") or []
+                                if vi:
+                                    body["target_index"] = min(vi)
+                            r = transport.action(body)
+                            if log and r.get("ok"):
+                                log("[sts2] 用药 %s → %s (ok)" %
+                                    (pot.get("name") or "?", body))
+                            if r.get("ok"):
+                                continue
                 if best is None:
                     r = transport.action({"action": "end_turn"})
                 else:
@@ -283,9 +432,24 @@ def play_session(transport, game_kg, game_eng, budget_s=300.0,
                         "new_mechanics": new_mech, "steps": steps}
             if screen in ("REWARD", "MAP", "REST", "CHEST", "EVENT",
                           "CARD_SELECTION", "MAIN_MENU", "CHARACTER_SELECT",
-                          "SHOP", "BUNDLE_SELECTION", "MODAL"):
+                          "SHOP", "BUNDLE_SELECTION", "MODAL",
+                          "CARDS_VIEW", "CARD_PILE", "CARD_INSPECT",
+                          "RELIC_INSPECT"):
                 if not _advance_screen(transport, d, game_kg, game_eng,
                                        config or {}, log):
+                    # 主菜单冷启动宽限：存档未加载完时 avail 暂不含开局/续局
+                    # 动作，等几步让 mod 填充，而不是第1步就弃权走人。
+                    if screen == "MAIN_MENU" and should_wait_menu(
+                            d.get("available_actions") or [], menu_stuck):
+                        menu_stuck += 1
+                        time.sleep(0.4)
+                        continue
+                    # 选角/礼包转场宽限：动作已生效但 ok=False 时别弃权，
+                    # 等下一帧屏幕切走（21:14 开局弃权实锤）。
+                    if should_wait_transition(screen, trans_stuck):
+                        trans_stuck += 1
+                        time.sleep(0.4)
+                        continue
                     if log:
                         log("[sts2] 会话弃权：%s 推进失败（第%d步）"
                             % (screen, steps))
@@ -315,6 +479,90 @@ def play_session(transport, game_kg, game_eng, budget_s=300.0,
         "new_mechanics": new_mech, "steps": steps}
 
 
+def _advance_shop(transport, d, kg, eng, log=None):
+    """商店决策（2026-11-23）：接上既有 kb.decide_shop 图一元评分器。
+    此前 SHOP 分支一律 proceed——有决策器却没接线，等同于"进店就走"。
+    按 mod v0.19.5 真实字段过滤（enough_gold 才是可买判据，is_stocked
+    不含钱够），买得起的卡/遗物/药水全进同一张账本排序；买完继续逛，
+    无正收益或全被拒则关库存离开。删牌服务有二次选牌语义，暂不自动碰。
+    """
+    from sts2_sim import kb as _kb
+    shop = d.get("shop") or {}
+    avail = d.get("available_actions") or []
+    # 库存面板未开 → 先开（v0.19.5：不开面板买不了任何东西）。
+    # 2026-11-23 死锁修复：mod 的面板有自动开合过渡，avail 会同时出现
+    # open_shop_inventory + proceed——此时 open 撞 409 反而把面板关掉，
+    # 下一拍又读到 is_open=false，无限循环（21:45/22:04 两次烧光预算）。
+    # 实测：这种"关着且有 proceed"态直接 proceed 才能离开商店。故只要
+    # proceed 在场就优先离店，避免开面板死循环；只有必须开面板（无
+    # proceed）才 open。
+    if not shop.get("is_open"):
+        if "proceed" in avail:
+            return transport.action({"action": "proceed"}).get("ok", False)
+        if "open_shop_inventory" in avail:
+            return transport.action(
+                {"action": "open_shop_inventory"}).get("ok", False)
+        return False
+    run = d.get("run") or {}
+    gold = int(run.get("gold") or 0)
+    hp = int(run.get("current_hp") or 0)
+    mx = int(run.get("max_hp") or 75)
+    # 构筑画像+角色机制：买卡也按"和现有牌组/角色相关"打分
+    try:
+        _prof = _kb.deck_profile(run.get("deck") or [])
+        _cid = _kb.character_of(d)
+    except Exception:                                  # noqa: BLE001
+        _prof, _cid = {}, None
+    items = []
+    for kind, shelf in (("card", "cards"), ("relic", "relics"),
+                        ("potion", "potions")):
+        for o in (shop.get(shelf) or []):
+            if not o.get("enough_gold"):       # 唯一"现在能不能买"判据
+                continue
+            txt = (o.get("resolved_rules_text") or o.get("description")
+                   or o.get("name") or "")
+            extra = []
+            if kind == "card":
+                mtxt = _kb.card_text(o)   # 含 card_id/name 的机制标签
+                sf, _si = _kb.synergy_features(mtxt, _prof)
+                extra = sf + _kb.character_synergy(mtxt, _cid)
+            items.append({"key": "%s_%s" % (kind, o.get("index")),
+                          "kind": kind, "index": o.get("index"),
+                          "name": o.get("name") or "?",
+                          "price": int(o.get("price") or 0),
+                          "text": txt, "feats": extra})
+    def _leave():
+        if "close_shop_inventory" in avail:
+            return transport.action(
+                {"action": "close_shop_inventory"}).get("ok", False)
+        if "proceed" in avail:
+            return transport.action({"action": "proceed"}).get("ok", False)
+        return False
+    if not items:
+        return _leave()
+    # 逐件尝试：被 mod 拒绝（药水库满/转场 409）的货位本拍内拉黑重选，
+    # 避免同一件反复撞墙；全拒则离开（不杀会话）。
+    tried = set()
+    for _ in range(min(4, len(items))):
+        pool = [it for it in items if it["key"] not in tried]
+        if not pool:
+            break
+        chosen, _trace = _kb.decide_shop(kg, eng, gold, hp, mx, pool)
+        if chosen is None:                 # 图判定"空手离开"最优
+            return _leave()
+        body = {"action": "buy_%s" % chosen["kind"],
+                "option_index": chosen["index"]}
+        r = transport.action(body)
+        if log:
+            log("[sts2] 商店买%s「%s」价%d 金%d ok=%s" % (
+                chosen["kind"], chosen["name"], chosen["price"],
+                gold, bool(r.get("ok"))))
+        if r.get("ok"):
+            return True                    # 下一拍重读货架继续逛
+        tried.add(chosen["key"])
+    return _leave()
+
+
 def _advance_screen(transport, d, kg, eng, config, log):
     """非战斗屏推进：复用 kb.decide_choice 语义通道。返回 False=走不下去。"""
     screen = d.get("screen")
@@ -325,8 +573,17 @@ def _advance_screen(transport, d, kg, eng, config, log):
     gold = int(run.get("gold") or 0)
     ctx = {"hp_r": (hp / mx if mx else 1.0), "rich": min(1.0, gold / 200.0),
            "gold": gold}
+    # 现有牌组画像（构筑协同）+ 当前角色（独特机制）：只用于选牌/卡包，
+    # 休息、事件不吃这两个。
+    try:
+        from sts2_sim import kb as _kbprof
+        _deck_prof = _kbprof.deck_profile(run.get("deck") or [])
+        _char_id = _kbprof.character_of(d)
+    except Exception:                                  # noqa: BLE001
+        _deck_prof, _char_id = {}, None
 
-    def opts_from(items, text_key=("resolved_rules_text", "description")):
+    def opts_from(items, text_key=("resolved_rules_text", "description"),
+                  synergy=False):
         from sts2_sim import kb as _kb2
         out = []
         for o in items:
@@ -334,6 +591,10 @@ def _advance_screen(transport, d, kg, eng, config, log):
             for k in text_key:
                 txt = txt or (o.get(k) or "")
             feats, inh = _kb2.parse_features(txt or "", ctx["hp_r"])
+            if synergy:
+                mtxt = _kb2.card_text(o)   # 机制识别含 card_id/name（愚者标签）
+                sf, _si = _kb2.synergy_features(mtxt, _deck_prof)
+                feats = feats + sf + _kb2.character_synergy(mtxt, _char_id)
             out.append({"key": o.get("index"), "name": o.get("name") or "?",
                         "feats": feats, "inhib": inh})
         return out
@@ -344,6 +605,15 @@ def _advance_screen(transport, d, kg, eng, config, log):
         from sts2_sim import kb as _kb
         pk, _tr = _kb.decide_choice(kg, eng, "sts2活动", options, ctx)
         return pk
+
+    if screen in ("CARDS_VIEW", "CARD_PILE", "CARD_INSPECT",
+                  "RELIC_INSPECT"):
+        # 可关闭的看牌浮层：主动关掉继续玩。此前无分支→干等、
+        # quiet 累积→被误判让渡（18:54 实测根因之一）。
+        if "close_cards_view" in avail:
+            return transport.action({"action": "close_cards_view"}).get(
+                "ok", False)
+        return True                      # 转场空帧，等下一步
 
     try:
         if screen == "MAIN_MENU":
@@ -356,6 +626,13 @@ def _advance_screen(transport, d, kg, eng, config, log):
             if "continue_run" in avail:
                 return transport.action(
                     {"action": "continue_run"}).get("ok", False)
+            # 冷启动空帧：UNKNOWN→MAIN_MENU 转场时 available_actions 尚未
+            # 填充，此时判"推进失败"弃权会让游戏开在主菜单没人玩
+            # （2026-11-23 20:30 实测：第2步 avail=[] 直接弃权）。
+            # 空帧 sleep 后等下一步填充；avail 非空却无开局/续局动作才真弃权。
+            if not avail:
+                time.sleep(0.3)
+                return True
             return False
         if screen == "MODAL":
             # 弹窗遮挡（2026-10-16 探针实锤：开选角后 MODAL 挡住
@@ -381,9 +658,14 @@ def _advance_screen(transport, d, kg, eng, config, log):
                 import sts2_sim.kb as _kb
                 opts = []
                 for x in ch:
-                    f = [("延迟收益", 0.25)]
-                    if x.get("name") == "储君":
-                        f.append(("期望收益", 0.15))
+                    # 选角按角色独特机制认知（非强度排名）：每个角色把
+                    # 自己的招牌价值源点亮，图决策据此选——替代旧的
+                    # 硬编码"储君+期望收益"。未知角色保留中性先验。
+                    prof = _kb.CHARACTER_PROFILES.get(
+                        str(x.get("character_id") or "").upper())
+                    f = ([("延迟收益", 0.22)]
+                         + [(g, 0.14) for g in (prof["focus"] if prof
+                                                else ("期望收益",))])
                     opts.append({"key": x["index"],
                                  "name": x.get("name") or "?",
                                  "feats": f, "inhib": []})
@@ -422,13 +704,16 @@ def _advance_screen(transport, d, kg, eng, config, log):
             for b in bundles:
                 txt = " ".join(
                     (c.get("resolved_rules_text") or c.get("rules_text")
-                     or "") + " " + str(c.get("name") or "")
+                     or "") + " " + str(c.get("name") or "") + " "
+                    + str(c.get("card_id") or "")
                     for c in (b.get("cards") or []))
                 f, i = _kb.parse_features(txt, ctx["hp_r"])
+                sf, _si = _kb.synergy_features(txt, _deck_prof)
+                cf = _kb.character_synergy(txt, _char_id)
                 opts.append({"key": b.get("index"),
                              "name": "+".join(str(c.get("name") or "?")
                                               for c in (b.get("cards") or [])),
-                             "feats": f, "inhib": i})
+                             "feats": f + sf + cf, "inhib": i})
             pk = pick_or_none(opts)
             return transport.action({"action": "choose_bundle",
                                      "option_index": (pk or opts[0])["key"]
@@ -457,7 +742,8 @@ def _advance_screen(transport, d, kg, eng, config, log):
         if screen == "REWARD":
             rw = d.get("reward") or {}
             if rw.get("pending_card_choice"):
-                opts = opts_from(rw.get("card_options") or [])
+                # 奖励选牌按现有构筑协同打分（2026-11-23）
+                opts = opts_from(rw.get("card_options") or [], synergy=True)
                 opts.append({"key": "skip", "name": "不拿卡",
                              "feats": [("风险", 0.18)], "inhib": []})
                 pk = pick_or_none(opts)
@@ -549,7 +835,7 @@ def _advance_screen(transport, d, kg, eng, config, log):
                      "option_index": pick0["key"]}).get("ok", False)
             return transport.action({"action": "proceed"}).get("ok", False)
         if screen == "SHOP":
-            return transport.action({"action": "proceed"}).get("ok", False)
+            return _advance_shop(transport, d, kg, eng, log)
         if screen == "GAME_OVER":
             for step in ("continue_game_over", "return_to_main_menu"):
                 if step in avail:

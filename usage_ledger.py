@@ -21,6 +21,13 @@ _PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                      "data", "usage_ledger.jsonl")
 _config: dict = {}
 
+# O9（2026-11-29 性能审计）：月度行缓存——guard() 在**每次 LLM 调用前**
+# 跑 month_summary，旧实现全量重读追加账本（生产 5.7MB/2.4 万行且无轮转
+# → 每调用 O(N)、总成本平方级）。改为 stat(mtime,size) 失效 + record()
+# 增量更新缓存；外部改文件（stat 变化）自动重建。统计语义逐字节不变。
+_cache_lock = threading.Lock()
+_cache = {"key": None, "prefix": None, "rows": []}
+
 
 def configure(config: dict):
     """注入共享 config 引用（PUT /api/config 改动即时可见）。"""
@@ -58,24 +65,54 @@ def record(*, provider: str, model: str, purpose: str, latency_ms: int,
             os.makedirs(os.path.dirname(_PATH), exist_ok=True)
             with open(_PATH, "a", encoding="utf-8") as f:
                 f.write(json.dumps(row, ensure_ascii=False) + "\n")
+        _cache_note_appended(row)
     except OSError:
         pass  # 账本坏了不拖垮调用主路
 
 
+def _cache_note_appended(row: dict):
+    """O9：追加后增量更新月度缓存（避免下次 guard() 全量重读）。
+    无缓存/跨月/外部改动的情形交给 stat 失效路径自然重建。"""
+    try:
+        st = os.stat(_PATH)
+        key = (st.st_mtime_ns, st.st_size)
+        prefix = str(row.get("ts", ""))[:7]
+        with _cache_lock:
+            if _cache["prefix"] == prefix and _cache["key"] is not None:
+                rows = list(_cache["rows"])
+                rows.append(row)
+                _cache.update({"key": key, "prefix": prefix, "rows": rows})
+    except OSError:
+        pass
+
+
 def _month_rows(now=None) -> list:
-    prefix = (now or datetime.datetime.now()).strftime("%Y-%m")
+    now_dt = now or datetime.datetime.now()
+    prefix = now_dt.strftime("%Y-%m")
+    try:
+        st = os.stat(_PATH)
+        key = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return []
+    with _cache_lock:
+        if _cache["key"] == key and _cache["prefix"] == prefix:
+            return list(_cache["rows"])
     rows = []
     try:
         with open(_PATH, encoding="utf-8") as f:
             for line in f:
                 if f'"{prefix}' in line:
                     try:
-                        rows.append(json.loads(line))
+                        r = json.loads(line)
                     except ValueError:
                         continue
+                    if str(r.get("ts", "")).startswith(prefix):
+                        rows.append(r)
     except OSError:
         return []
-    return [r for r in rows if str(r.get("ts", "")).startswith(prefix)]
+    with _cache_lock:
+        _cache.update({"key": key, "prefix": prefix, "rows": rows})
+    return list(rows)
 
 
 def month_summary(now=None) -> dict:

@@ -73,6 +73,102 @@ def _ms_id(prefix: str) -> str:
     return f"{prefix}_{int(time.time() * 1000) % 10**9}"
 
 
+# ── G1：表达事件窄写入（只落节点+事实边，零激活、零注视、零 buffer）──
+# 设计约束（第三轮 §1.3）：本函数不点火、不设 `_反馈注视`、不写 buffer。
+# 主动表达只在行动层 settle 后调用；其写入不可能反馈进本次决策。
+
+def _write_expression_node(kg, nid, ea, topics, bnode, *, topics_field=False,
+                           attach_edges=True):
+    """record_expression 原有「节点+三类边」内联块的逐字段等价搬移。
+    返回 in_graph，供调用方日志使用；不碰激活/注视/buffer。
+    topics_field=True 时在锁内回填 ea["topics"]=in_graph[:8]（回复路径契约）。
+    attach_edges=False 时只写节点（G1 零扩散足迹：见 B1 实测——即使
+    activation=0，`Haru -[经历]->` 双向边仍会把能量吸进非发射事件节点，
+    改变 top-k 与场分布；故 G1 不建边，溯源靠节点内字段）。"""
+    with kg._lock:
+        in_graph = [t for t in topics if t in kg.nodes and t != nid]
+        if topics_field:
+            ea["topics"] = in_graph[:8]
+        kg.add_node(Node(
+            id=nid, weight=0.5, label="declarative-episodic",
+            graph_space="episodic", extra_attrs=ea))
+        if not attach_edges:
+            return in_graph
+        hub = "Haru" if "Haru" in kg.nodes else ("Self" if "Self" in kg.nodes else None)
+        if hub:
+            kg.add_edge(Edge(src=hub, dst=nid, relation="经历",
+                             weight=0.8,
+                             relation_category="episodic_relation"))
+        if bnode and bnode in kg.nodes and not kg.get_edge(nid, bnode, "涉及"):
+            kg.add_edge(Edge(src=nid, dst=bnode, relation="涉及",
+                             weight=0.8,
+                             relation_category="cognitive_relation"))
+        for t in in_graph:
+            if not kg.get_edge(nid, t, "关于"):
+                kg.add_edge(Edge(src=nid, dst=t, relation="关于",
+                                 weight=0.8,
+                                 relation_category="cognitive_relation"))
+    return in_graph
+
+
+def create_expression_event(kg, *, ci_id, lane="cognitive", text="",
+                            basis=None, topic_key="", receipt=None,
+                            cycle_id=None, ts_now=None):
+    """主动表达的持久事件写入。幂等：同一 ci_id 只有一个事件节点。
+
+    - 只写节点 + 三类事实边；`activation` 保持 0，不 `mark_active`。
+    - 不写 `_反馈注视`、不写 buffer（回复路径的语义完全不变）。
+    - 重复调用只更新 delivery_receipt / delivery_status，不改 final_text
+      与 created_at（重试复用同一事件）。
+    - 失败返回 None，不阻塞回执。
+    """
+    try:
+        nid = f"表达C_{ci_id}"
+        now = float(ts_now or time.time())
+        with kg._lock:
+            existing = kg.nodes.get(nid)
+            if existing is not None:
+                ea = existing.extra_attrs or {}
+                if receipt is not None:
+                    ea["delivery_receipt"] = dict(receipt)
+                    ea["delivery_status"] = str(
+                        receipt.get("status") or ea.get("delivery_status") or "pending")
+                    if receipt.get("sent_at") is not None:
+                        ea["sent_at"] = float(receipt["sent_at"])
+                existing.touch()
+                return nid
+        basis_ids = [str(b) for b in (basis or [])]
+        topic_refs = [str(t) for t in (topic_key or "").split() if t]
+        ea = {
+            "type": EXPR_TYPE,
+            "expression_id": nid,
+            "ci_id": str(ci_id),
+            "lane": str(lane or "cognitive"),
+            "topic_key": str(topic_key or ""),
+            "topic_refs": topic_refs,
+            "basis_snapshot": basis_ids,
+            "final_text": str(text or ""),
+            "answer_head": str(text or "")[:160],   # 兼容旧字段
+            "created_at": now,
+            "ts": now,
+            "event_time": now_str(),
+            "cycle_id": cycle_id,
+            "delivery_status": str((receipt or {}).get("status") or "pending"),
+            "delivery_receipt": dict(receipt or {}),
+            "sent_at": (float(receipt["sent_at"])
+                        if receipt is not None and receipt.get("sent_at") is not None
+                        else None),
+            "feedback": None,
+            "g1_event": True,
+        }
+        _write_expression_node(
+            kg, nid, ea, [], "", topics_field=False, attach_edges=False)
+        return nid
+    except Exception as e:
+        logger.warning(f"[ExprFB] G1 表达事件写入失败（不阻塞回执）: {e}")
+        return None
+
+
 # ── 表达侧：每轮 FAS 开口（或选择沉默）时调用 ──────────────────
 
 def record_expression(kg, engine, buffer, *, user_text: str, answer,
@@ -91,42 +187,25 @@ def record_expression(kg, engine, buffer, *, user_text: str, answer,
         ts_now = time.time()
         nid = _ms_id("表达")
         bnode = BEHAVIORS.get(behavior, "")
-        with kg._lock:
-            in_graph = [t for t in topics if t in kg.nodes and t != nid]
-            kg.add_node(Node(
-                id=nid, weight=0.5, label="declarative-episodic",
-                graph_space="episodic",
-                extra_attrs={
-                    "type": EXPR_TYPE,
-                    "behavior": behavior or "",
-                    "behavior_node": bnode,
-                    "context": context or "",
-                    "context_ids": list(context_ids or []),
-                    "dialogue_act": dialogue_act or "",
-                    "response_expectation": response_expectation or "",
-                    "topics": in_graph[:8],
-                    "answer_head": str(answer or "")[:160],
-                    "user_text_head": str(user_text or "")[:80],
-                    "silence": bool(silence_chosen),
-                    "event_time": now_str(),
-                    "ts": ts_now,
-                    "cycle_id": cycle_id,
-                    "feedback": None,
-                }))
-            hub = "Haru" if "Haru" in kg.nodes else ("Self" if "Self" in kg.nodes else None)
-            if hub:
-                kg.add_edge(Edge(src=hub, dst=nid, relation="经历",
-                                 weight=0.8,
-                                 relation_category="episodic_relation"))
-            if bnode and bnode in kg.nodes and not kg.get_edge(nid, bnode, "涉及"):
-                kg.add_edge(Edge(src=nid, dst=bnode, relation="涉及",
-                                 weight=0.8,
-                                 relation_category="cognitive_relation"))
-            for t in in_graph:
-                if not kg.get_edge(nid, t, "关于"):
-                    kg.add_edge(Edge(src=nid, dst=t, relation="关于",
-                                     weight=0.8,
-                                     relation_category="cognitive_relation"))
+        _ea = {
+            "type": EXPR_TYPE,
+            "behavior": behavior or "",
+            "behavior_node": bnode,
+            "context": context or "",
+            "context_ids": list(context_ids or []),
+            "dialogue_act": dialogue_act or "",
+            "response_expectation": response_expectation or "",
+            "topics": [],                      # _write_expression_node(topics_field=True) 锁内回填
+            "answer_head": str(answer or "")[:160],
+            "user_text_head": str(user_text or "")[:80],
+            "silence": bool(silence_chosen),
+            "event_time": now_str(),
+            "ts": ts_now,
+            "cycle_id": cycle_id,
+            "feedback": None,
+        }
+        in_graph = _write_expression_node(kg, nid, _ea, topics, bnode,
+                                          topics_field=True)
         # 表达是激活源：给锚定激活并进前沿（此后衰减/扩散全走既有机制——
         # 关联强度随时间自然下降，不写第二套衰减函数）
         node = kg.nodes.get(nid)

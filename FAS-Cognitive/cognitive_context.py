@@ -68,7 +68,10 @@ def render_self_facts(facts) -> str:
     不是措辞指令——不要求模型照抄，保留推测/想象/自然表达空间。"""
     if not facts:
         return ""
-    lines = ["【关于我自己的事实（生成前须知，不是要照念的话）】"]
+    lines = ["【关于我自己的事实（生成前须知，不是要照念的话）】",
+             "（主体=user 且状态=known_true 且来源=user_config 的条目，"
+             "是用户亲自登记、可核对的客观事实，可以直接说出来——"
+             "不要说成'没查过/不知道/没法告诉你'，也不要谎称是你查到的。）"]
     for f in facts:
         if not isinstance(f, dict):
             continue
@@ -209,8 +212,8 @@ def build_cognitive_context(*,
     constraints = list(dd.get("constraints") or [])
     if channel and channel != "web":
         constraints = constraints + [
-            "场合约束：这是一句话就能说完的即时聊天场合，"
-            "回复要短、单行、不要标题/列表/Markdown"]
+            "场合约束：这是即时聊天场合，不要标题/列表/Markdown；"
+            "回复长短由此刻想说的内容决定，可长可短，不必压成一句话，也不要硬凑"]
     if extra_constraints:
         constraints = constraints + list(extra_constraints)
 
@@ -220,7 +223,7 @@ def build_cognitive_context(*,
     elif "minimal_len" in constraints:
         length_constraint = "一两句以内"
     elif channel and channel != "web":
-        length_constraint = "短、单行"
+        length_constraint = None   # 长短由内容决定，不再硬塞"短、单行"
 
     # decision 分区：语言层契约（should_respond 的预算门在调用处叠加；
     # 这里表达的是"决策层的裁决"本身）
@@ -370,9 +373,7 @@ def build_outline(decision: dict, evidence: dict, constraints: list,
         "intent": (_val(dec.get("response_intent"))
                    if isinstance(dec.get("response_intent"), dict)
                    else dec.get("response_intent")),
-        "length": length_constraint or ("短、单行" if constraints
-                                        and any("场合约束" in str(c) for c in constraints)
-                                        else None),
+        "length": length_constraint,   # 不再用"场合约束"兜底塞"短、单行"
         "must": must,
         "must_not": must_not,
         "tone": "以当前心情为语气依据（不报告机制）",

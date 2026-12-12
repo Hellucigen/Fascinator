@@ -15,6 +15,7 @@
 # LLM 调用点：仅 _express() 内 1 次 nlp.ask("proactive_express")。
 # ============================================================================
 
+import hashlib
 import logging
 import math
 import re
@@ -26,6 +27,9 @@ from datetime import datetime
 from graph_model import (Node, Edge, now_str, ENGINE_PART_LABELS,
                          is_modulator_node, is_state_mirror,
                          is_content_scaffold, is_internal_trace)
+from epistemic_annotate import (annotate as _ea_annotate, VOICE_D as _EA_VOICE_D,
+                                parse_ask_question as _ea_parse_ask,
+                                repair_tail as _ea_repair_tail)
 
 # 身份枢纽（2026-10-25）：可参与念头 basis（与真事件共激活），但不得
 # 成为**唯一**内容——见 _merge_or_form 的纯身份拒绝。
@@ -46,11 +50,170 @@ except Exception:                                # noqa: BLE001
 ST_FORMING = "forming"
 ST_READY = "ready"          # 达到形成阈值；未达表达阈值即 WAIT
 ST_EXPRESSED = "expressed"
+try:                                     # 思想发酵（认知发展 2026-11-12）
+    import thought_fermentation as _TF
+except Exception:                        # noqa: BLE001
+    _TF = None                            # 缺席=纯认知层不阻塞主路
 ST_DISCARDED = "discarded"
 
 MAX_CI_NODES = 20           # 图中 CI 节点保留上限（含历史，防膨胀）
 MAX_ACTIVE = 3              # 同时活跃（forming/ready）的 CI 数上限（竞争）
 BASIS_KEEP = 6
+
+
+# ── 输出边界哨兵词表（2026-11-20 P0-A 泄露修复，模块级供双链复用）──
+# 对应 2026-11-19 真实泄露案：12:17 "E3 显示 ta Steam 上线了"
+# （账本行复述+E编号+图谱人称"ta"）、"可能不太合时宜"（时机决策
+# 草稿进聊天）。模块名清单来自内部实现词汇——正常聊天不该出现。
+_LEAK_E_REF_RE = re.compile(
+    r"[EＥ]\s?\d{1,3}\s*(显示|提到|涉及|写着|指出|报道|推送)")
+_LEAK_TA_RE = re.compile(r"(?<![A-Za-z0-9])[tT]a(?![A-Za-z0-9])")
+_LEAK_MODULES = (
+    "digest", "browse_memory", "knowledge_intake", "fermentation",
+    "continuous_cognition", "runtime_graph", "activities_state",
+    "comm_state", "chat_log", "expression_audit",
+    "communication_intention", "cognitive_intention", "cognitive_field",
+    "Hebbian", "FAISS")
+_LEAK_DECISION = (
+    "不太合时宜", "不合时宜", "要不要说", "要不要提", "该不该说",
+    "该不该提", "先不提了", "先不说了", "差点说了", "差点说漏",
+    "时机不")
+
+
+def leak_scan(text, led_text="", user_rows=None, is_proactive=True):
+    """输出边界检测核心（模块级纯函数，2026-11-20 部署前覆盖面审查）。
+    主动链（is_proactive=True）与被动回复链共用同一检测面；被动链
+    不含 short/user_dup（短回答合法、回复本就引着用户话语）。
+
+    返回命中类别（None=干净）：
+      short    主动通道无信息短句（<4 字非问句，"嗯"独立发送案）
+      e_ref    "E3 显示 ta Steam 上线了"式账本行复述/E 编号引用
+      ta_ref   用图谱节点人称"ta"指称用户（正常应称"你/他"）
+      module   内部模块名进聊天（digest/browse_memory/…）
+      decision 时机决策语（"可能不太合时宜"案——说什么由场决定，
+               时机权衡是内部过程，不是聊天内容）
+      ledger   账本行主体 ≥12 字连续出现在发送文本（行复述兜底，
+               覆盖 e_ref regex 拼不出的变体）
+      user_dup 用户近窗话语 8 字连续子串（仅主动链；长句复读兜底，
+               短句复读由回声闸负责，此处不重复其职责）"""
+    t = str(text or "").strip()
+    if not t:
+        return None
+    if is_proactive and len(t) < 4 and "？" not in t and "?" not in t:
+        return "short"
+    if _LEAK_E_REF_RE.search(t):
+        return "e_ref"
+    if _LEAK_TA_RE.search(t):
+        return "ta_ref"
+    for _m in _LEAK_MODULES:
+        if _m in t:
+            return "module:" + _m
+    for _w in _LEAK_DECISION:
+        if _w in t:
+            return "decision:" + _w
+    if led_text:
+        for _ln in str(led_text).splitlines():
+            _ln = _ln.strip().lstrip("- ").strip()
+            # 行格式 "- E3[屏幕上看到] 主体"（build_ledger 实格式，
+            # 11-19 泄露句"E3 显示 ta Steam 上线了"即此行的转述态）
+            _mm = re.match(
+                r"^[EＥ]\s?\d{1,3}(?:\[[^\]]{1,12}\])?\s*(.+)$", _ln)
+            _body = (_mm.group(1) if _mm else _ln).strip()
+            if len(_body) >= 12 and _body[:12] in t:
+                return "ledger"
+    if is_proactive and user_rows:
+        for _ui in user_rows:
+            for _i in range(len(t) - 7):
+                if t[_i:_i + 8] in _ui:
+                    return "user_dup"
+    return None
+
+
+def leak_guard_clean(text, led_text=""):
+    """被动回复链的边界清洗（2026-11-20 部署前覆盖面审查补口）：
+    用户在等回复，不整条弃权——按句剔除泄露句，其余照常发送。
+    返回 (clean_text, dropped_kinds)；clean 为空表示整条命中
+    （调用方自行降级）。注意 claims 账若按原文本生成，被剔除句的
+    claim 会"落账未说"——反向误差（说了没记才危险），可接受。"""
+    t = str(text or "")
+    if not t.strip():
+        return t, []
+    _parts = re.findall(r"[^。！？；\n]+[。！？；\n]?", t)
+    _keep, _dropped = [], []
+    for _p in _parts:
+        _k = leak_scan(_p, led_text, None, is_proactive=False)
+        if _k:
+            _dropped.append(_k)
+        else:
+            _keep.append(_p)
+    return "".join(_keep).strip(), sorted(set(_dropped))
+
+
+# ── 内部动机照抄闸（2026-11-24 13:28 实锤）────────────────────
+# 实锤：prompt 写"【这次想开口的缘由】我碰上了点东西，想分享给他"，
+# 模型把这句内部导航逐字当台词发出（13:28:54 气泡）。原有 leak_scan
+# 只管 E 编号/模块名/决策语，管不到"第一人称动机原文复述"。
+# 双保险：prompt 改成不可复述的内部方向（build_proactive_user），
+# 出口对"整条几乎只有动机原文"硬拦，拦下后去掉动机块重试一次。
+_MOTIVE_LEGACY = (
+    "我碰上了点东西，想分享给他",
+    "我想靠近一点，回应他刚才说的",
+    "我有件事想问他",
+    "我想接着之前聊的事再说两句",
+    "心里记挂着一件值得庆贺的事，我想真诚地送上一句祝福",
+    "心里有点东西，想自然地聊两句",
+)
+_MOTIVE_BLOCK_RE = re.compile(
+    r"【这次想开口的缘由】[\s\S]*?(?=先理解上面的信息)")
+
+
+def _motive_norm(s):
+    return "".join(ch for ch in str(s or "") if ch.isalnum())
+
+
+def motive_texts(ci, goal_map=None, fallback=""):
+    """本轮可能出现在 prompt 里的动机原文（供出口比对）。"""
+    out = list(_MOTIVE_LEGACY)
+    for _p in (goal_map or {}).values():
+        out.append(str(_p))
+    if fallback:
+        out.append(str(fallback))
+    ea = (getattr(ci, "extra_attrs", None) or {})
+    if str(ea.get("digestion_type") or "") == "induction" \
+            and str(ea.get("text") or "").strip():
+        out.append(str(ea["text"])[:90])
+    return out
+
+
+def motive_leak_hit(text, phrases):
+    """整条几乎只有动机原文/其代词变体 → 返回被照抄的短语；否则 None。
+
+    只在"复述完没有实质内容"时命中（剩余 ≤6 字）：正常说话里带一句
+    "我想分享给你"不算泄露，逐字念导航句才算。"""
+    nt = _motive_norm(text)
+    if len(nt) < 8:
+        return None
+    ntt = "".join(ch for ch in nt if ch not in "我你他她它")
+    for _p in phrases:
+        np = _motive_norm(_p)
+        if len(np) < 8:
+            continue
+        if np in nt or (len(nt) >= 8 and nt in np):
+            if len(nt.replace(np, "", 1)) <= 6:
+                return _p
+        npt = "".join(ch for ch in np if ch not in "我你他她它")
+        if len(npt) >= 8 and npt in ntt \
+                and len(ntt.replace(npt, "", 1)) <= 6:
+            return _p
+    return None
+
+
+def strip_motive_block(prompt):
+    """重试版 prompt：整块拿掉"想开口的缘由"，只留材料与表达纪律。"""
+    return _MOTIVE_BLOCK_RE.sub(
+        "（本轮不提供方向提示：只按材料自然说话；"
+        "没有值得说的就只回复 NO_SPEAK。）\n\n",
+        str(prompt or ""), count=1)
 
 
 class ContinuousCognition:
@@ -112,10 +275,22 @@ class ContinuousCognition:
         self.buffer = buffer
         self.config = config
         self.chat_log = chat_log
+        # O6（2026-11-29 性能审计）：图结构派生集合缓存（kg._epoch 失效）。
+        # 旧实现每脉冲 7-10 次独立 O(N) 全图扫描、每 tick 1 次——生产实测
+        # cc_pulse P50=0.07s 的主体。静态集合（INFRA/emotion 候选/intention
+        # 节点引用）按纪元缓存后：安静期零重扫，风暴期合并为单次遍历。
+        # 语义边界：缓存的是**结构派生集合**（label/type 决定）；激活值、
+        # extra_attrs 的运行时变化一律读实时对象，不经缓存。
+        self._gv_cache = None
         # 外部表达通道（fas.protocols.ExpressionChannel，如 Charon 桌面
         # 气泡）：在表达产出时刻投递，不依赖网页端 _queue 轮询。空=零行为变化。
         self.channels = list(channels or [])
         self._evo = get_evolution_log()
+        # M5 生产观察修复（2026-11-21）：离线部署/回填产生的 CI（born_ts
+        # 早于本次启动）从未被 tick 过——hold_until 在停机期间被墙钟耗尽，
+        # 首拍即 stale_defer 出局（念头死于未思考时间）。记录启动时刻，
+        # 首个衰减拍给这类 CI 一次性醒机宽限（思考时间只在运行中流逝）。
+        self._boot_ts = time.time()
 
         cfg = config.setdefault("continuous_cognition", {})
         cfg.setdefault("tick_seconds", 2.5)
@@ -131,6 +306,24 @@ class ContinuousCognition:
         cfg.setdefault("decay_per_pulse", 0.90)
         cfg.setdefault("inhibition_cooldown_s", 60)   # 调度 floor：两条主动消息的最小物理间隔
         cfg.setdefault("max_expressions_per_hour", 6)
+        # P5.37 defer 退避：eligibility_no_evidence 的念头被逐拍全量重评
+        # （实测 2042 次/8h）——距上次 defer 不足 recheck 窗口且无新证据
+        # （last_change_ts 未更新）就跳过本轮评估。新证据一到自动恢复。
+        cfg.setdefault("expression_defer_recheck_s", 120)
+        # C-3（2026-11-11 审查修复）：suppress（duplicate_recent/命题级
+        # 去重/小时帽）同 defer 一样是"证据状态未变时结构性的重复结局"，
+        # 此前不盖戳 → 每拍全量重评（16:56 实锤 6 拍连评）。冷却窗口与
+        # defer 退避同构：last_change_ts 一变（新证据/合并）立即失效；
+        # commitment 不受冷却约束；到期自动恢复。
+        cfg.setdefault("expression_suppress_cooldown_s", 120)
+        # 陈旧 ready 占位退场（2026-12-08 安静诊断修复）：duplicate_recent
+        # 压制若长期无新料（last_change_ts 不动），念头会靠 social 驱力回充
+        # + TF hold 永远 ready、每 2 分钟重评一次（实测 CI_726128124 占位
+        # 2.5h/76 次），把真新候选挡在评估位外。这里给一个生命周期出口：
+        # 同一念头被 duplicate_recent 连续压制超过本窗（从首次压制起算，
+        # 新料更新 last_change_ts 即重置）→ DISCARD(stale_ready_duplicate)。
+        # commitment（owed 交付）豁免；与既有 expression_defer_max_s 同档 30min。
+        cfg.setdefault("stale_ready_retire_s", 1800)
         # 对话"热着"时主动静默（2026-10-29"对话太破碎"实修）：主动表达的
         # 职责是你沉默时破冰，不是在你俩正一来一回时每隔约 60s 往对话里插
         # 一大段独白（既抢被动的话、又每段另起话头）。用户最近一次输入后的
@@ -159,6 +352,14 @@ class ContinuousCognition:
         cfg.setdefault("semantic_repeat_sim", 0.86)   # 同念头换皮余弦判据（实测无关话题≈0.31、近义复写≈0.94，取中段保守；纯余弦只抓紧复写）
         cfg.setdefault("semantic_corebasis_sim", 0.6)  # 去身份后核心概念簇 Jaccard 判据（同一概念簇无新料重讲）
         cfg.setdefault("semantic_repeat_max", 2)      # 同一念头连续判反刍几次后废弃（防每拍重烧 LLM）
+        # ── 旧情景记忆的"有理由重访"（2026-11-25）──────────────────
+        # 旧事不是一律不能讲：真经历过 + 确实有兴趣锚 + 隔得够久 + 没超
+        # 次数 → 可以拿出来聊，但要标成回忆（不是"我又刚做了"）。没有
+        # 兴趣锚的旧事仍按 no_new_proposition 拦住，防无差别复读。
+        cfg.setdefault("revisit_min_age_s", 24 * 3600)     # 满 24h 才算"旧事"
+        cfg.setdefault("revisit_min_gap_s", 12 * 3600)     # 同一批旧料两次重访最小间隔
+        cfg.setdefault("revisit_max_per_week", 2)          # 同一批旧料每周重访上限
+        cfg.setdefault("revisit_interest_min", 0.2)        # Self→喜欢 边权门槛
         # reinforced 语义（2026-10-16 修正）：重复扫描/重复选中同一焦点不再
         # 自动等价于一次重访。计入强化需同时满足：① 焦点强度比上次强化时
         # 记录的新高分（rehearsal_base）至少再涨 eps——未被消费的上涨会一直
@@ -209,11 +410,18 @@ class ContinuousCognition:
         self._lock = threading.RLock()
         self._tick = 0
         self._pulse_seq = 0          # 脉冲序号（B5 出生拍豁免的键；_tick 在
+        self._tf_fail_count = 0      # R4：发酵 tick 异常累计（诊断面）
                                      # busy 期不前进，不能当"同一拍"的判据）
         self._last_express_ts = 0.0
         self._last_user_ts = 0.0          # 最近一次"用户输入"时刻（对话热度真源）
+        self._last_social_seed_ts = 0.0   # M2.1：社交种子节流（旧话题/兴趣）
+        self._last_activity_seed_ts = 0.0 # M2.3：活动种子独立节流（不挤占兴趣）
         self._express_count_hour = []
-        self._queue = []                 # 待取主动消息 [{ci_id, text, ...}]
+        # 无界结构上限（2026-11-29 性能审计）：Web 前端不在线时旧 list 每
+        # 条表达净 +1（慢泄漏）。有界环 + 溢出计数（消费端 /api/proactive/
+        # poll 取走语义不变；溢出=最旧的未取走消息先淘汰，已计入日志）。
+        self._queue = deque(maxlen=200)
+        self._queue_dropped = 0          # 溢出淘汰计数（观测用）
         # 会话内"已说出口的主动念头"嵌入环（语义去重材料，仅本进程，不落图）：
         # 每条 {ts, vec(list float 归一), basis(set), goal}。反刍是会话内现象，
         # 环足够承载；重启清空不影响正确性。
@@ -348,9 +556,13 @@ class ContinuousCognition:
             # 生效），引擎经 engine.modulation 读回。只读既有状态。
             try:
                 _ar = 0.0
+                # O6：emotion 候选集走纪元缓存（旧实现每 tick O(N) 全图扫）；
+                # 激活值读实时对象。
+                _emo_all = self._graph_view().get("emotion_all") or ()
                 with self.kg._lock:
-                    for _n in self.kg.nodes.values():
-                        if (_n.extra_attrs or {}).get("type") == "emotion"                                 and _n.activation > _ar:
+                    for _nid in _emo_all:
+                        _n = self.kg.nodes.get(_nid)
+                        if _n is not None and _n.activation > _ar:
                             _ar = min(1.0, _n.activation / 3.0)
                 _st = 0.0
                 if self.internal_state is not None:
@@ -365,7 +577,8 @@ class ContinuousCognition:
                         self.drive_evaluator.set_context_value("stress", _st)
                         self.drive_evaluator.refresh_modulation()
                     except Exception:
-                        pass
+                        logger.debug("[CC] drive 参数通道失败（激素调制"
+                                     "降级，本拍按缺省）", exc_info=True)
                 self.engine.update_param_modulation(_ar, _st)
             except Exception as _pme:
                 logger.debug(f"[CC] 参数调制跳过: {_pme}")
@@ -411,6 +624,15 @@ class ContinuousCognition:
                 from temporal_awareness import update_clock_state
                 update_clock_state(self.kg, self.engine,
                                    timeline=self.timeline)
+                # 祝福（通用社交意图，2026-11-23）：与时钟同拍扫配置场合表
+                # （生日 + blessing_occasions），命中则造 celebrate 意图，走
+                # 既有表达闸门。零 LLM、fail-soft。
+                try:
+                    from birthday_blessing import ensure_nodes as _bl_seed, beat as _bl_beat
+                    _bl_seed(self.kg, self.config)
+                    _bl_beat(self.kg, self.engine, self.config)
+                except Exception:                     # noqa: BLE001
+                    pass
                 # 枢纽背景：重取一跳事实地板集（60s 级，边变了自动跟上）。
                 # 顺带确保疾病·关怀种子包在场（幂等，首拍之后几乎全空转）。
                 import self_graph as _sg
@@ -530,7 +752,8 @@ class ContinuousCognition:
             snap["network"] = f.networks.levels()
             snap["tension"] = f.tensions.levels()
         except Exception:
-            pass
+            logger.debug("[CC] 认知场信号快照失败（意图亲和按缺省 0）",
+                         exc_info=True)
         return snap
 
     def _world_signals(self):
@@ -571,9 +794,8 @@ class ContinuousCognition:
         # 捞进旧账），这就是"同一份场，不同状态看见不同东西"。
         width = max(3, int(round(15.0 * self._mod_th("retrieval.topk_scale", 1.0))))
         topk, _ = self.engine.get_topk(k=width)
-        with self.kg._lock:
-            INFRA = {nid for nid, n in self.kg.nodes.items()
-                     if n.label in ENGINE_PART_LABELS}
+        # O6：INFRA 是 label 决定的静态集合——纪元缓存（旧实现每脉冲重建）
+        INFRA = self._graph_view().get("infra") or set()
         basis_pool = [n for n in topk
                       if n.id not in INFRA and n.activation > 0.15
                       # 控制量与状态镜像可参与激活与排序，但不得成为
@@ -601,8 +823,12 @@ class ContinuousCognition:
         # 扩散点亮后不衰减（引擎对 infrastructure 跳过衰减），0.68×15+
         # 个占满 topk 中后段，把 0.3 的情景内容全部挤出 width 窗——
         # basis_pool 剩一个'进入Minecraft世界'。按 label 过滤结构件。
+        # ABR-2（2026-11-29）：superseded = 认知影响力已撤销，被推翻的
+        # 假设不得再进入表达材料（topk 已排除，此处补 basis 侧）
         basis_pool = [n for n in basis_pool
-                      if getattr(n, "label", "") not in ENGINE_PART_LABELS]
+                      if getattr(n, "label", "") not in ENGINE_PART_LABELS
+                      and (n.extra_attrs or {}).get("epistemic")
+                      != "superseded"]
         if not basis_pool:
             self._decay_intentions()
             return
@@ -655,9 +881,11 @@ class ContinuousCognition:
         with self.kg._lock:
             user_edges = {e.dst: float(e.weight or 0)
                           for e in self.kg.get_out_edges("用户")}
-            emotion_ids = {nid for nid, n in self.kg.nodes.items()
-                           if (n.extra_attrs or {}).get("type") == "emotion"
-                           and float(n.activation or 0) > 0.1}
+            # O6：emotion 候选集走纪元缓存，激活过滤只扫小集合
+            emotion_ids = {nid for nid in
+                           (self._graph_view().get("emotion_all") or ())
+                           if float(getattr(self.kg.nodes.get(nid),
+                                            "activation", 0) or 0) > 0.1}
         # 2026-10-17（"为啥不找我"取证）：「用户」本人就在焦点里，本身就是
         # 最强的用户相关性证据——旧判据只数"用户出边命中的焦点节点"，他人在
         # 脑子里却不计分。
@@ -680,7 +908,8 @@ class ContinuousCognition:
                                   for d in self.drive_evaluator.get_all_drives()
                                   if d.get("drive") == "social"), 0.0)
         except Exception:
-            pass
+            logger.debug("[CC] 社交驱力直读失败（focus_score 该分量按 0）",
+                         exc_info=True)
         focus_score = (
             float(affordance_w.get("concentration", 0.60)) * concentration
             + float(affordance_w.get("coherence", 0.15)) * coherence
@@ -727,7 +956,8 @@ class ContinuousCognition:
         try:
             signals.update(self._world_signals())
         except Exception:
-            pass
+            logger.debug("[CC] 世界信号注入失败（本拍按缺省）",
+                         exc_info=True)
         for d, lv in sig["drive"].items():
             signals["drive." + d] = lv
         for k, lv in sig["network"].items():
@@ -1052,6 +1282,33 @@ class ContinuousCognition:
             if self.kg.get_node("用户") and not self.kg.get_edge(ci.id, "用户", "指向"):
                 self.kg.add_edge(Edge(src=ci.id, dst="用户", relation="指向",
                                       weight=0.5, relation_category="social_relation"))
+        # 观点发展标记（2026-11-11 表达重构）：新 CI 的 basis 与近期
+        # 已表达（EXPRESSED）意图重叠≥0.5 → 这是对**已分享主题**的
+        # 新想法（观点更新/新结论/新态度），不是复读。打 viewpoint_ts
+        # 供 _is_duplicate_recent / _cg_allows 豁免——主题相同≠内容
+        # 重复，观点发展是合法表达来源（任务书 §二-2）。
+        try:
+            _now = time.time()
+            _bset = set(str(b) for b in (ea.get("basis") or []))
+            if _bset:
+                _vp = False
+                with self.kg._lock:
+                    for _n in self.kg.nodes.values():
+                        _e2 = _n.extra_attrs or {}
+                        if _e2.get("status") != ST_EXPRESSED \
+                                or str(_e2.get("kind") or "") != "communication":
+                            continue
+                        _ts = float(_e2.get("expressed_at_ts") or 0)
+                        if not _ts or _now - _ts > 3 * 3600:
+                            continue          # 只看近 3h 的已表达意图
+                        _ob = set(str(x) for x in (_e2.get("basis") or []))
+                        if _ob and len(_ob & _bset) / max(len(_ob | _bset), 1) >= 0.5:
+                            _vp = True
+                            break
+                if _vp:
+                    ea["viewpoint_ts"] = _now
+        except Exception:                          # noqa: BLE001
+            pass
         ea["status"] = ST_READY
         ea["last_change_ts"] = time.time()
 
@@ -1143,6 +1400,385 @@ class ContinuousCognition:
                     return True
         return False
 
+    # ── M2.3 / M2.3.1：近期真实活动 → 社交种子（交流价值判定）────
+    # 设计纪律（严格）：
+    #   · 活动是**表达材料**，不是新事实证据；只取图中真实 Activity_*
+    #     体验节点（source=activities / trust=observed），basis 指向该节点，
+    #     绝不把内部处理（digestion/intake/脉冲/节点增长）写成现实经历；
+    #   · M2.3.1 修复：`activity_digest` 不再整体拒绝——真实生产里该 kind
+    #     承载 `projects.py` 从外部 feed 摘来的标题/摘要 + urls；纯内部腔
+    #     改由**文本结构**判定（材料对象 + 可理解内容 + 真实锚），不靠
+    #     `activity_digest` 这个 kind，也不靠"刚刚/看到"固定开头词；
+    #   · `activity_intake` 等纯内部处理继续拒绝；用户报告来源不冒充 Haru
+    #     自身活动（source 显式非 activities 即拒）；
+    #   · 交流价值门槛：有具体 text、有真实来源锚（urls 或 concept，且
+    #     concept 必须真的出现在文本里），且**与新近已表达内容不同**（复用
+    #     _spoken_ledger + _is_duplicate_recent 的同一套去重，不另建系统）；
+    #   · 独立配额：活动种子与 topic/interest 分开计数，不挤占兴趣名额；
+    #     同一 gapped 节流与"存活种子"闸仍生效（全局每周期最多 1 个社交种子）。
+    _ACTIVITY_INTERNAL_KINDS = frozenset({
+        "activity_intake", "activity_review", "self_read",
+        "research_stalled", "research_abandoned",
+    })
+    _ACTIVITY_QUOTE_RE = re.compile(r"「(.{2,80}?)」")
+    _ACTIVITY_URL_RE = re.compile(r"https?://\S+")
+    _ACTIVITY_INFO_RE = re.compile(r"[\u4e00-\u9fffA-Za-z0-9]{2,}")
+    # 已知的"记录了一次处理、但没有留下可交流材料"的空模板。只做删除，
+    # 不靠它们开头/结尾作肯定判据；URL 与来源计数尾巴也一并剔除。
+    _ACTIVITY_EMPTY_TEMPLATES = (
+        "没搜到新的", "没留下正文摘要", "一堆标题", "完成一次 digestion",
+        "完成一次", "整理了这阵子的经历", "节点增长脉冲", "无正文",
+        "页面打开了，但",
+    )
+
+    @classmethod
+    def _activity_material_anchor(cls, text, urls, concept):
+        """从活动文本里找出**真实材料对象 + 可理解内容**，返回 (anchor, why)。
+
+        M2.3.1：按结构判断，而不是按 kind 或固定措辞正则：
+          1) 材料对象：引号内标题/主题；或 concept 真实出现在文本中；或
+             短引导后的冒号正文首段（如「读到一段：AI 撬动量子计算，…」）。
+          2) 可理解内容：对象之后（或冒号右侧）去掉 URL、来源计数尾巴和
+             已知空模板后，仍有 >=12 个中/英/数信息字符。
+          3) 真实锚：urls 里有 http(s) 链接，或 concept 与文本一致。
+        现有字段没有 `material_type`；这里只做确定性的结构判定，不猜语义。
+        """
+        t = str(text or "").strip()
+        if not t:
+            return None, "empty_text"
+        plain = cls._ACTIVITY_URL_RE.sub(" ", t)
+        plain = re.sub(r"（来源\s*\d+\s*条已记下）", " ", plain)
+        quoted = [m.group(1).strip() for m in cls._ACTIVITY_QUOTE_RE.finditer(plain)]
+        quoted = [q for q in quoted if len(q) >= 2]
+        obj, body = "", ""
+        if quoted:
+            obj = quoted[0]
+            idx = plain.find("「" + obj + "」")
+            body = plain[idx + len(obj) + 2:] if idx >= 0 else plain
+        else:
+            c0 = str(concept or "").strip()
+            if c0 and c0 in plain:
+                obj = c0
+                body = plain[plain.find(c0) + len(c0):]
+            elif "：" in plain:
+                left, right = plain.split("：", 1)
+                right = right.strip()
+                if 0 < len(left.strip()) <= 24:
+                    head = re.split(r"[，；。]", right, 1)[0].strip()
+                    if 0 < len(head) <= 40:
+                        obj = head
+                        body = right
+            elif len(plain) >= 16:
+                # 无引号/冒号的自由叙述（如「读到一段有价值的量子计算
+                # 新进展」）：整段就是材料本身，仍须通过下面的具体内容
+                # 与来源锚判定；"完成一次 digestion" 类空腔被模板表剔除。
+                head = re.split(r"[，；。]", plain, 1)[0].strip()
+                if 0 < len(head) <= 40:
+                    obj = head
+                    body = plain
+        if not obj:
+            return None, "no_material_object"
+        clean = body
+        for ph in cls._ACTIVITY_EMPTY_TEMPLATES:
+            clean = clean.replace(ph, " ")
+        if sum(len(x) for x in cls._ACTIVITY_INFO_RE.findall(clean)) < 12:
+            return None, "no_specific_body"
+        c0 = str(concept or "").strip()
+        if c0 and c0 not in t:
+            return None, "concept_not_in_text"
+        if not urls and not c0:
+            return None, "no_source_anchor"
+        if urls and not any(str(u).strip().lower().startswith(("http://", "https://"))
+                            for u in urls):
+            return None, "invalid_url"
+        return obj[:40], "ok"
+
+    def _activity_seed_candidates(self, now: float = None) -> list:
+        """M2.3：从近期真实体验节点里，挑**有具体交流价值**的形成社交种子。
+
+        只认 A 类体验节点（Activity_* + type=activity_experience +
+        trust=observed），且：text 有具体锚（「」标题/urls）、非纯内部活动、
+        近 express 未讲过同款。返回 [] 表示没有够格的材料——不制造候选。
+        """
+        if not (self.config or {}).get("social_expression_enabled", True):
+            return []
+        now = now if now is not None else time.time()
+        # 交流价值窗口：默认 24h（活动是"近期具体经历"，比话题 72h 短）
+        win = float(self.config.get("social_activity_window_s", 24 * 3600))
+        # 去重只用**Haru 自己说过**的内容：_spoken_ledger 混入用户近窗话
+        # （防回声复读），但用户提过的旧话题恰恰是活动的"新切入点"——
+        # 不能因用户自己提过就挡掉活动材料（场景6）。故在此过滤到
+        # "她说过的话"子集（expressed CI + system_response），不改动
+        # _spoken_ledger 本体（其它机制的回声闸照旧）。
+        _norm = getattr(self, "_norm_topic_key", lambda s: str(s).strip().lower())
+        # 只取 Haru 自己说出口的：chat_log.system_response + 图里 expressed
+        # CI 的 expressed_text。_spoken_ledger 混入用户话且会带时间戳前缀，
+        # 用它做"活动是否讲过"会把用户提过的旧话题误判成已表达（场景6）。
+        spoken_norm = set()
+        try:
+            for e in (self.chat_log.recent(n=60) if self.chat_log else []):
+                sr = str(e.get("system_response") or "").strip()
+                if sr and not sr.startswith("(主动)"):
+                    spoken_norm.add(_norm(sr))
+        except Exception:                            # noqa: BLE001
+            pass
+        with self.kg._lock:
+            for n in self.kg.nodes.values():
+                ea = n.extra_attrs or {}
+                if str(ea.get("type") or "") == "communication_intention" \
+                        and ea.get("status") == "expressed" \
+                        and str(ea.get("expressed_text") or ""):
+                    spoken_norm.add(_norm(str(ea["expressed_text"])))
+        cand = []
+        with self.kg._lock:
+            for n in self.kg.nodes.values():
+                nid = str(n.id)
+                if not nid.startswith("Activity_"):
+                    continue
+                ea = n.extra_attrs or {}
+                if ea.get("type") != "activity_experience":
+                    continue
+                if ea.get("trust") != "observed":
+                    continue
+                # 归属边界：显式非 activities 的来源（如 user_report）不算
+                # Haru 自身活动，不能借活动通道说成自己的经历。
+                src = str(ea.get("source") or "")
+                if src and src != "activities":
+                    continue
+                kind = str(ea.get("kind") or "")
+                if kind in self._ACTIVITY_INTERNAL_KINDS:
+                    continue
+                text = str(ea.get("text") or "").strip()
+                # M2.3.1：不再用固定措辞正则；按材料对象 + 具体内容 + 真实锚
+                # 判定。`activity_digest` 里真实的外部 feed 材料由此可进入，
+                # "完成一次 digestion"/"一堆标题" 等空腔仍被挡在此处。
+                urls = ea.get("urls") or []
+                concept = str(ea.get("concept") or "").strip()
+                anchor, _why = self._activity_material_anchor(text, urls, concept)
+                if not anchor:
+                    continue
+                # 近期性：优先 born_ts；A 类体验节点普遍无时间字段，
+                # 时间编码在 id 尾部毫秒戳（Activity_<kind>_<subj>_<13位>）——
+                # 不解析它，真实活动将永远无法形成候选（30d 窗实测 0）。
+                born = float(ea.get("born_ts") or 0)
+                if born <= 0:
+                    born = float(ea.get("created_ts") or 0)
+                if born <= 0:
+                    _mts = re.search(r"_(\d{13})$", nid)
+                    if _mts:
+                        born = int(_mts.group(1)) / 1000.0
+                if born <= 0 or (now - born) > win:
+                    continue
+                # 锚来自 _activity_material_anchor（真实标题/主题/正文首段），
+                # 不再退化为 text[:24] 以免把模板腔当话题。
+                # 与近表达去重（M2.3 强化）：整句、核心锚、或共享长关键词
+                # 已讲过 → 跳过。仅比"整句前40字"会被换词/换场景绕过
+                # （「元认知」投递两次的教训），故加锚与公共子串判据。
+                key = _norm(text[:40])
+                akey = _norm(anchor)
+                if key in spoken_norm or (akey and akey in spoken_norm):
+                    continue
+                _hit = False
+                for sp in spoken_norm:
+                    if not sp or len(sp) < 4:
+                        continue
+                    if (akey and len(akey) >= 4 and
+                            (akey in sp or sp in akey)):
+                        _hit = True
+                        break
+                    # 公共高信息片段：任一方含另一方连续 ≥6 字的子串
+                    # （逐位前缀对齐会被"一段/到了"这类错位骗过——
+                    #  「AI撬动量子计算」这种核心锚必须跨位置命中）
+                    if key and sp:
+                        shorter, longer = (key, sp) if len(key) <= len(sp) else (sp, key)
+                        for i in range(len(shorter) - 5):
+                            if shorter[i:i + 6] in longer:
+                                _hit = True
+                                break
+                    if _hit:
+                        break
+                if _hit:
+                    continue
+                cand.append({"id": nid, "text": text, "anchor": anchor,
+                             "kind": kind, "urls": list(urls)[:2],
+                             "born": born})
+        if not cand:
+            return []
+        # 内容质量 + 新鲜度排序（有 urls 的深读优先于仅标题）
+        cand.sort(key=lambda x: (bool(x["urls"]), -x["born"]))
+        import hashlib as _hl
+        for d in cand[:3]:
+            sig = f"activity:{d['id']}"
+            sid = "SocialSeed_" + _hl.md5(sig.encode("utf-8")).hexdigest()[:12]
+            with self.kg._lock:
+                if sid in self.kg.nodes:
+                    continue
+                intensity = 0.72
+                self.kg.add_node(Node(
+                    id=sid, weight=0.5, activation=intensity, label="intention",
+                    graph_space="self",
+                    extra_attrs={
+                        "type": "communication_intention", "kind": "communication",
+                        "affinity": 0.45, "status": ST_READY,
+                        "activation": intensity, "score": intensity,
+                        "rehearsal_base": intensity,
+                        "basis": [d["id"]], "goal": None,
+                        "illocutionary_act": "assertive",
+                        "dialogue_act": "sharing", "reply_goal": "follow_up",
+                        "explain": {"user_relevance": 0.35,
+                                    "social_relevance": 0.4,
+                                    "emotion_present": 0.0},
+                        "created": now_str(), "born_ts": now,
+                        "last_change_ts": now,
+                        "social_seed_source": "activity",
+                        "social_seed_text": d["anchor"],
+                        "social_seed_why": f"activity_{d['kind']}",
+                        "social_seed_basis_id": d["id"],
+                        "social_seed_urls": d["urls"],
+                    }))
+                self._last_activity_seed_ts = now
+                try:
+                    logger.info("[CC] 社交种子物化: %s (activity) %s", sid,
+                                d["anchor"][:40])
+                except Exception:                    # noqa: BLE001
+                    pass
+            return [self.kg.nodes[sid]]
+        return []
+
+    def _social_seed_candidates(self, now: float = None) -> list:
+        """M2.1：旧话题 / 持续兴趣**独立**产生社交表达候选。
+
+        设计边界（严格）：
+          · 兴趣是**动机**，不是新事实的证据——basis 只指向真实节点，
+            seed_text 只来自真实 chat_log 话题或真实兴趣节点名；绝不编造
+            "刚玩过/新发现/现实活动"，也不写进任何"她说过的话"账本；
+          · 入图物化为 ST_READY communication_intention（真实念头，不是
+            伪造经历），带 social_seed 溯源，复用 v2 社交通道 + 全部治理
+            闸（去重/审计/泄漏/复读/送达回执盖戳）；
+          · 节流：每周期最多 1 个、全局 social_seed_gap_s 间隔（默认
+            与 revisit_min_gap_s 同量级 12h）、单实例同时最多 1 个存活
+            未表达种子；弱兴趣/无交流关联/无话题时不强制生成。
+        """
+        if not (self.config or {}).get("social_expression_enabled", True):
+            return []
+        now = now if now is not None else time.time()
+        gap = float(self.config.get("social_seed_gap_s", 12 * 3600))
+        # 已有存活种子（未表达）→ 不重复物化。
+        # M2.3：topic/interest 与 activity 分开计数——活动独立配额，
+        # 不被旧话题种子永久挤占（反过来也一样）。
+        # 【修复】存活闸先于全局间隔：活动通道不被 topic/interest 的种子
+        # 时间戳封死 12h（交接文档 §4.2）。
+        with self.kg._lock:
+            alive_sources = [
+                str((n.extra_attrs or {}).get("social_seed_source") or "")
+                for n in self.kg.nodes.values()
+                if str((n.extra_attrs or {}).get("social_seed_source") or "")
+                and (n.extra_attrs or {}).get("status") in (ST_FORMING, ST_READY)
+            ]
+        # 【修复】活动分支提到全局间隔之前：它只用 social_activity_seed_gap_s
+        # 独立节流，绝不共享 topic/interest 的 social_seed_gap_s。
+        if "activity" not in alive_sources:
+            act_gap = float(self.config.get("social_activity_seed_gap_s", 6 * 3600))
+            if not (self._last_activity_seed_ts and
+                    now - self._last_activity_seed_ts < act_gap):
+                _act = self._activity_seed_candidates(now)
+                if _act:
+                    return _act
+        if self._last_social_seed_ts and now - self._last_social_seed_ts < gap:
+            return []
+        if any(s in ("topic", "interest") for s in alive_sources):
+            return []                      # 旧话题/兴趣种子仍存活 → 本路径跳过
+        try:
+            sc = self._social_context(now)
+        except Exception:                        # noqa: BLE001
+            return []
+        # 选一个最高优先级种子：话题（带生命周期分）优先于纯兴趣
+        pick = None
+        for d in (sc.get("topic_details") or []):
+            if float(d.get("score") or 0) < 0.4:
+                continue
+            # M2.2：已回应但暂无新交流空间(C) / 已自然结束或叫停(D) 的话题
+            # 不再物化为种子——避免反复物化同一个旧话题；B/A 仍可产生。
+            # 例外：B 且 haru_asked_awaiting_reply = 自己刚问过、正等对方
+            # 回答，再物化种子=重复追问，同样跳过（话题仍在候选池保留）。
+            if d.get("state") in ("C", "D") or \
+                    d.get("state_sub") == "haru_asked_awaiting_reply":
+                continue
+            pick = {"source": "topic", "text": d["text"],
+                    "score": float(d["score"]), "why": d.get("why", ""),
+                    "response_state": d.get("state", ""),
+                    "state_sub": d.get("state_sub", "")}
+            break
+        if pick is None:
+            # 纯兴趣：需要真实交流关联（该兴趣节点有邻接边）才候选
+            for nid in (sc.get("interests") or []):
+                node = self.kg.nodes.get(nid)
+                if node is None:
+                    continue
+                it = (node.extra_attrs or {}).get("interest") or {}
+                lvl = float(it.get("level") or 0)
+                if lvl < 0.4:                    # 兴趣够强才独立驱动
+                    continue
+                try:
+                    if not (self.kg.get_in_edges(nid) or self.kg.get_out_edges(nid)):
+                        continue
+                except Exception:                # noqa: BLE001
+                    continue
+                pick = {"source": "interest", "text": str(nid),
+                        "score": lvl, "why": f"interest_{lvl:.2f}"}
+                break
+        if pick is None:
+            # 活动分支已前移到全局间隔之前（见本函数开头），此处仅保留
+            # topic/interest 无货时的空返回。
+            return []
+        # basis：话题→"用户"锚（没有就退真实兴趣节点）；兴趣→自身。
+        # 必须指向真实存在的图节点（种子是念头，basis 不编造）。
+        basis_id = None
+        if pick["source"] == "topic":
+            if "用户" in self.kg.nodes:
+                basis_id = "用户"
+            else:
+                basis_id = next((x for x in (sc.get("interests") or [])
+                                 if x in self.kg.nodes), None)
+        elif pick["text"] in self.kg.nodes:
+            basis_id = pick["text"]
+        if basis_id is None:
+            return []
+        import hashlib as _hl
+        sig = f"{pick['source']}:{pick['text'][:40]}"
+        sid = "SocialSeed_" + _hl.md5(sig.encode("utf-8")).hexdigest()[:12]
+        with self.kg._lock:
+            if sid in self.kg.nodes:            # 同一话题/兴趣已有种子 → 不重复
+                return []
+            intensity = round(min(0.85, 0.55 + 0.3 * pick["score"]), 4)
+            self.kg.add_node(Node(
+                id=sid, weight=0.5, activation=intensity, label="intention",
+                graph_space="self",
+                extra_attrs={
+                    "type": "communication_intention", "kind": "communication",
+                    "affinity": 0.45, "status": ST_READY,
+                    "activation": intensity, "score": intensity,
+                    "rehearsal_base": intensity,
+                    "basis": [basis_id], "goal": None,
+                    "illocutionary_act": "assertive",
+                    "dialogue_act": "sharing", "reply_goal": "follow_up",
+                    "explain": {"user_relevance": 0.45,
+                                "social_relevance": 0.4, "emotion_present": 0.0},
+                    "created": now_str(), "born_ts": now, "last_change_ts": now,
+                    "social_seed_source": pick["source"],
+                    "social_seed_text": pick["text"],
+                    "social_seed_why": pick["why"],
+                    "social_seed_response_state": pick.get("response_state", ""),
+                    "social_seed_state_sub": pick.get("state_sub", ""),
+                }))
+            self._last_social_seed_ts = now
+            try:
+                logger.info("[CC] 社交种子物化: %s (%s) %s", sid,
+                            pick["source"], pick["text"][:40])
+            except Exception:                    # noqa: BLE001
+                pass
+        return [self.kg.nodes[sid]]
+
     def _expression_candidates(self):
         """v2 的候选池：沟通类照旧全量进评估（时机由四闸定，空泛内容由
         资格判定挡）；非沟通类念头**若内容合格也获得评估机会**——标签不再
@@ -1160,29 +1796,109 @@ class ContinuousCognition:
                 continue
             try:
                 if not (n.extra_attrs or {}).get("illocutionary_act"):
-                    self._promote_goal(n)      # 定表达家族（纯图谱规则）
+                    # 2026-11-23：统一走塑造器（_promote_goal 保留为 fallback，
+                    # 但它对已定型 CI 直接 return——创建点现在会先定型）。
+                    try:
+                        import intent_shaping as _IS
+                        _IS.shape_ci(self.kg, n)
+                    except Exception:          # noqa: BLE001
+                        self._promote_goal(n)
                 cis.append(n)
             except Exception:                  # noqa: BLE001
                 logger.debug("[CC] 候选家族推导失败: %s", n.id,
                              exc_info=True)
+        # M2.1：旧话题/持续兴趣独立社交候选（节流、溯源、全部治理闸照旧）
+        try:
+            _seed_fn = getattr(self, "_social_seed_candidates", None)
+            if callable(_seed_fn):
+                for s in (_seed_fn(now=time.time()) or []):
+                    if s.id not in seen:
+                        cis.append(s)
+                        seen.add(s.id)
+        except Exception:                      # noqa: BLE001
+            logger.debug("[CC] 社交种子候选失败（忽略）", exc_info=True)
         return cis
 
     def _decay_intentions(self):
         """意图衰减/晋升/丢弃。ready 未达表达阈值 = WAIT（自然滞留）。
         衰减出局 → 反思压力（说过/想做而没做到的念头会攒疑问）。"""
+        # P5.31 INC-20261107-CCSTALL 锁序修复：social_drive 读数必须在
+        # kg._lock **之外**取。get_all_drives → drive evaluate →
+        # cognitive_field.step 会经 mood bias 源（mood_projection →
+        # get_in_edges）反向要 kg._lock；而 living-loop 的 beat 持
+        # cognitive_field._lock 等同一把 kg._lock —— 旧写法（kg 锁内调
+        # get_all_drives）与 beat 构成 AB-BA 死锁，cc 线程 20:22:45 起
+        # 静默互等 5.5h（py-spy 双栈实锤：cc 等 cognitive_field._lock，
+        # living-loop 持 cognitive_field._lock 等 kg._lock）。
+        # 锁序纪律：**持 kg._lock 期间禁止进入 drive/field 层**。
+        _ds_social = 0.0
+        try:
+            if self.drive_evaluator is not None:
+                _ds_social = next((float(d.get("activation", 0))
+                                   for d in self.drive_evaluator
+                                   .get_all_drives()
+                                   if d.get("drive") == "social"), 0.0)
+        except Exception:                         # noqa: BLE001
+            pass
+        _ferm_events = []                # 发酵兴趣事件（锁外发射）
         with self.kg._lock:
             for n in list(self.kg.nodes.values()):
                 ea = n.extra_attrs or {}
                 if ea.get("type") not in self._INTENTION_TYPES:
                     continue
                 st = ea.get("status")
-                if st in (ST_EXPRESSED, ST_DISCARDED):
+                if st == ST_DISCARDED:
                     continue
+                # 设计对齐 2026-11-27：旧归纳念头若没有真实 episodic 见证，
+                # 资格闸永远 false，只能反复 defer 空转（实测 70+ 次/晚）。
+                # 新 ferment_abstractions 已不再造这种 CI；这里清掉存量。
+                if (str(ea.get("digestion_type") or "") == "induction"
+                        and st in (ST_FORMING, ST_READY)
+                        and not self._has_episodic_witness(ea)):
+                    ea["status"] = ST_DISCARDED
+                    ea["discarded_at"] = now_str()
+                    ea["discard_reason"] = "no_episodic_witness"
+                    self._evo.note_node_updated(
+                        n.id, {"status": ST_DISCARDED})
+                    logger.info("[CC] 意图丢弃: %s (归纳无经历见证)", n.id)
+                    continue
+                # 思想发酵推进（轮转：每拍扫 1/4 意图，增量对照快照——
+                # 同状态重复检查零增量，伪增量天然不可能）。兴趣事件
+                # 收集后在锁外发射（note_interest 内部取 kg._lock）。
+                # 2026-11-12 P1 桥：**EXPRESSED 也参与发酵**——送达不是
+                # 认知终点；真发展时 reopen（回 READY+viewpoint_ts 重入
+                # 候选池，复用 11-11 表达重构的豁免机制）。
+                if st == ST_EXPRESSED:
+                    continue      # 已表达=图上终态：只发酵，不衰减/stale
+                if _TF is not None \
+                        and (self._pulse_seq + hash(n.id)) % 4 == 0:
+                    # R4（2026-11-20）：TF 内部零 except，tick 异常原会
+                    # 穿透整拍——拍内后续阶段（衰减/表达候选/生命周期）
+                    # 全部丢失（发酵器 sort 案同型失效）。意图级隔离：
+                    # 本意图失败留痕计数，同拍其它意图与后续阶段照常。
+                    try:
+                        _fr = _TF.tick(self.kg, n, ea)
+                    except Exception as _tfe:      # noqa: BLE001
+                        self._tf_fail_count += 1
+                        logger.exception(
+                            "[TF] 发酵 tick 异常（意图 %s，累计失败 %d 次）"
+                            "——本意图本拍跳过，不影响拍内后续阶段",
+                            n.id, self._tf_fail_count)
+                        _fr = {}
+                    if _fr.get("interest_basis"):
+                        _ferm_events.append(
+                            (str(_fr["interest_basis"]), "signal"))
                 # v2：DEFER 过期出口——距最后一次实质变化（强化会刷新时钟）
                 # 超过 expression_defer_max_s 仍未表达 → DISCARD(stale)。
                 # 暂缓不再是无限期滞留：相关性消失由衰减管，长尾由这里管。
                 if bool(self.config.get("expression_decision_v2", False)):
                     _last = float(ea.get("last_change_ts") or ea.get("born_ts") or 0.0)
+                    # 醒机宽限（M5）：离线诞生的 CI 的等待时钟从本次启动
+                    # 起算——停机期墙钟不计入（思考时间只在运行中流逝）
+                    _bg = float((ea.get("ferm") or {})
+                                .get("boot_grace_ts") or 0.0)
+                    if _bg:
+                        _last = max(_last, _bg)
                     _maxw = float(self.config.get("expression_defer_max_s", 1800))
                     # 未完结承诺不走 DEFER 过期出口（P3 红线同源：生命周期
                     # 由承诺门/交付回执驱动，不由意图时间轴驱动）
@@ -1191,7 +1907,46 @@ class ContinuousCognition:
                                                          "ready"))
                     if _cm_live:
                         _maxw = float("inf")
-                    if _last and time.time() - _last > _maxw:
+                    # 思想发酵保护（2026-11-12 认知发展）：发展中/等待/
+                    # 成形/被修正的念头 stale 窗口 ×4——长期意图不因没有
+                    # 表达机会被 30 分钟 stale 出局；价值消失（faded/hold
+                    # 过期）后照常过期。
+                    if _TF is not None and not _cm_live:
+                        _maxw *= _TF.hold_multiplier(ea)
+                    # 出生存活窗（2026-11-20 婴儿期死亡修复）：发酵 CI
+                    # 出生时带 hold_until——hold 有效期内不 stale 出局，
+                    # 给 TF 首次有效轮转留出评估窗口；过期后照常 stale。
+                    # R-M1 修复（2026-11-20）：原提交在加入 hold 块时把
+                    # 下方的 DEFER 判定主体整段吞掉（"now 未定义" NameError
+                    # 是原主体里 time 引用消失的残留），S1b/S6 的 stale 出局
+                    # 随之失效。恢复判定主体 + 精确 hold 豁免语义：hold 只
+                    # 托底**真在发展的思想**（ferm deltas 非空且未 faded）；
+                    # faded=价值消失、无发展（deltas 空）照常判过期。
+                    _ferm_ea = ea.get("ferm") or {}
+                    _hold_until = float(_ferm_ea.get("hold_until")
+                                        or ea.get("hold_until") or 0.0)
+                    # 醒机宽限（M5 2026-11-21）：诞生于本次启动**之前**、
+                    # 从未被 tick 过（deltas 空、state=new）的 CI——离线
+                    # 部署/回填产物。其 hold 在停机期间被墙钟耗尽，不宽限
+                    # 则首拍必死。一次性续 hold（标记 boot_grace_ts 防重复）。
+                    if (_ferm_ea.get("state") == _TF.S_NEW
+                            and not _ferm_ea.get("deltas")
+                            and not _ferm_ea.get("boot_grace_ts")
+                            and float(ea.get("born_ts") or 0)
+                            < float(getattr(self, "_boot_ts", 0) or 0)):
+                        _ferm_ea["hold_until"] = time.time() + _TF.HOLD_T
+                        _ferm_ea["boot_grace_ts"] = time.time()
+                        ea["ferm"] = _ferm_ea
+                        ea["hold_until"] = _ferm_ea["hold_until"]
+                        _hold_until = _ferm_ea["hold_until"]
+                        logger.info("[CC] 醒机宽限: %s (born < boot，"
+                                    "hold 续至 +2h)", n.id[:44])
+                    _hold_live = (_hold_until > time.time()
+                                  and _ferm_ea.get("deltas")
+                                  and _ferm_ea.get("state") != _TF.S_FADED
+                                  and ea.get("status") != ST_DISCARDED)
+                    if not _hold_live and \
+                            time.time() - _last > _maxw:
                         ea["status"] = ST_DISCARDED
                         ea["discarded_at"] = now_str()
                         ea["discard_reason"] = "stale_defer"
@@ -1214,6 +1969,12 @@ class ContinuousCognition:
                     # 消散——不新增阈值，只把衰减率向 1 方向按次数收敛。
                     r_n = int(ea.get("reinforced", 0) or 0)
                     damp = 1.0 - min(0.6, 0.05 * r_n)
+                    # 发酵中的思想衰减更慢（半衰期 ×2+）：正在发展的认知
+                    # 不该和没再想到的念头同速消散
+                    if _TF is not None:
+                        _ffd = _TF.damp_floor(ea)
+                        if _ffd > damp:
+                            damp = _ffd
                     eff_decay = 1.0 - (1.0 - float(
                         self.cfg["decay_per_pulse"])) * damp
                     ea["activation"] = round(
@@ -1228,23 +1989,23 @@ class ContinuousCognition:
                     # 供能路径），充能后照常衰减，净效果=有想念时半衰期
                     # 拉长到几十拍，没想念时行为与从前完全一致。
                     if ea.get("kind") == "communication":
-                        try:
-                            _ds = 0.0
-                            if self.drive_evaluator is not None:
-                                _ds = next((float(d.get("activation", 0))
-                                            for d in self.drive_evaluator
-                                            .get_all_drives()
-                                            if d.get("drive") == "social"), 0.0)
-                            if _ds > 0.05:
-                                ea["activation"] = round(min(
-                                    1.0, ea["activation"]
-                                    + 0.10 * _ds), 4)
-                        except Exception:
-                            pass
+                        # P5.31：读数已在锁外取（见函数头锁序修复），此处
+                        # 只消费缓存值——锁内禁止进入 drive/field 层。
+                        if _ds_social > 0.05:
+                            ea["activation"] = round(min(
+                                1.0, ea["activation"]
+                                + 0.10 * _ds_social), 4)
                 if ea["activation"] >= self.cfg["form_threshold"] \
                         and st == ST_FORMING:
                     self._promote_goal(n)
                 if ea["activation"] < self.cfg["discard_below"]:
+                    if _TF is not None and _TF.discard_hold(ea):
+                        # 发酵 hold（真发展后 2h 内）：不衰减出局，托底
+                        # 悬挂在 floor——买时间不买永生，hold 过期后照常
+                        # 衰减出局
+                        ea["activation"] = float(
+                            self.cfg["discard_below"])
+                        continue
                     if ea.get("kind") == "commitment" and ea.get(
                             "cstate") in ("open", "working", "ready"):
                         # 未完结承诺不激活衰减出局（P3 红线，与
@@ -1262,6 +2023,16 @@ class ContinuousCognition:
                     and not (n.extra_attrs or {}).get("pressure_counted")]
             for n in dead:
                 n.extra_attrs["pressure_counted"] = True
+        # 发酵兴趣事件（锁外：note_interest 内部取 kg._lock，锁内调用
+        # 会 AB-BA 死锁——P5.31 锁序纪律）
+        if _ferm_events and _TF is not None:
+            for _nid, _ev in _ferm_events[:6]:
+                try:
+                    from curiosity_engine import note_interest
+                    note_interest(self.kg, _nid, _ev,
+                                  config=dict(self.config or {}))
+                except Exception:             # noqa: BLE001
+                    pass
         if dead:
             for _ in dead:
                 self.note_pressure("intention_lost")
@@ -1278,10 +2049,11 @@ class ContinuousCognition:
                 return
             cis.sort(key=lambda n: n.extra_attrs.get("created", ""))
             for n in cis[:len(cis) - MAX_CI_NODES]:
-                cid = n.id
-                self.kg.edges = [e for e in self.kg.edges
-                                 if e.src != cid and e.dst != cid]
-                del self.kg.nodes[cid]
+                # O6 修复（2026-11-29 性能审计）：旧实现直改 kg.edges 列表 +
+                # del kg.nodes——绕过 remove_node，_out/_in/_pair_index 残留
+                # 死边、_cb_node_removed 回调与 _epoch 不触发。走正规通道
+                # （RLock 可重入，同一锁内安全）。
+                self.kg.remove_node(n.id)
 
     # ── 表达决策（图谱+抑制分，非 LLM）────────────────────
 
@@ -1349,6 +2121,9 @@ class ContinuousCognition:
                     "content_class": "statement",
                     "evidence": self._basis_evidence(ea.get("basis", []))}, now)
                 self._defer_to_interest(ci, "deferred_no_evidence")
+                # 核心修复冲刺（2026-11-10）：v1 仍在被调用（tick 主循环
+                # 4437 行），此出口此前漏盖退避戳——与 v2 主出口同族补齐。
+                ea["last_defer_ts"] = now
                 continue
             expr = float(ea.get("activation", 0))
             supp = 0.0
@@ -1421,6 +2196,21 @@ class ContinuousCognition:
 
     # ── v2：显著性/事实置信（证据）/社交动机/表达成本 四轴分离决策 ──────
 
+    def _has_episodic_witness(self, ea: dict) -> bool:
+        """念头是否挂在真实经历见证上（设计对齐 2026-11-27）。
+
+        用户话语/回答记录不算她的经历。旧归纳 CI 的 basis 只有抽象节点，
+        资格闸恒 false 却每两分钟重评一次——这里判定后直接出局。
+        调用方已在 kg._lock 内，本方法不再取锁。"""
+        for b in (ea.get("basis") or []):
+            bid = str(b)
+            if bid.startswith(("话语_", "回答记录")):
+                continue
+            n = self.kg.nodes.get(bid)
+            if n is not None and n.graph_space == "episodic":
+                return True
+        return False
+
     def _basis_evidence(self, basis) -> dict:
         """basis 证据普查（决策的"事实置信"轴的可得部分）。
         语义诚实：这里只有**证据在场性**（经历过/有情绪标记/挂着未知），
@@ -1428,7 +2218,7 @@ class ContinuousCognition:
         由 _express 的 NO_SPEAK 哨兵兜底，不伪装成数值置信度。"""
         from graph_model import is_live_unknown_id
         out = {"episodic": False, "emotion": False, "unknown": False,
-               "concept_hot": False}
+               "concept_hot": False, "self_ref": False}
         with self.kg._lock:
             for b in basis or []:
                 bn = self.kg.nodes.get(b)
@@ -1436,6 +2226,19 @@ class ContinuousCognition:
                     continue
                 if bn.graph_space == "episodic":
                     out["episodic"] = True
+                # 自我指认证据（2026-11-10 实修）：元认知/自我反思念头
+                # 的"证据"就是她自身状态。此前资格闸只认情景/情绪/高激活
+                # 概念，自我反思类意图被**结构性**永久拒绝（0.958 分/显著
+                # 度满格的反思念头连生成机会都没有，40 分钟空转实锤）。
+                # 收紧判据：只认真正的元认知载体——Self 节点本身或 self
+                # 空间的 capability 型（能力_自我反思），不含 用户关系
+                # （那是社交枢纽，放开会让普通社交意图混过资格闸）。
+                # 放行的是资格不是真假：产出仍过语义审查——自我坦白判
+                # inner 放行（19:40 判例），夹带事实断言无据照样 veto。
+                if bn.graph_space == "self" and (
+                        b == "Self"
+                        or (bn.extra_attrs or {}).get("type") == "capability"):
+                    out["self_ref"] = True
                 # 2026-10-24：高激活概念（≥1.0）也是"有内容"（Berntsen
                 # 2021 概念线索；与 v1 资格门同一判据，两路径一致）
                 if bn.graph_space == "semantic" \
@@ -1471,6 +2274,16 @@ class ContinuousCognition:
             for b in basis or []:
                 n = self.kg.nodes.get(str(b))
                 if n is None:
+                    continue
+                # 自述话语=枢纽（2026-11-11 元反刍链式反应实修）：
+                # 19:12-19:17 她把 50 分钟前"你说我骗"的旧修正翻出来主动
+                # 重播，被问"？"后连发三条拆自己的上一句——表达/话语节点
+                # 经 Reflection 素材池长成新念头，说出后又成新素材，链式
+                # 永动。话语流水是"她说过"不是"世界的事"：纯自述 basis
+                # 的念头不进主动表达（被指出后的当场修正是回复通道，
+                # 不经过本闸，语义保留）。
+                if str(n.id).startswith(("话语_", "回答记录", "搜索记录_",
+                                         "user_expression")):
                     continue
                 if str(n.id) in PROTECTED_IDS:
                     continue
@@ -1624,6 +2437,8 @@ class ContinuousCognition:
         使"这条料按这个讲法讲过"与"这条料在别的语境用过"可区分，
         不误伤合理的延伸。"""
         ea0 = ci.extra_attrs or {}
+        if _TF is not None:
+            _TF.mark_shared(ea0, now)      # 已分享（送达回执时点同步）
         goal = str(ea0.get("reply_goal") or "")
         basis = [str(b) for b in (ea0.get("basis") or [])]
         with self.kg._lock:
@@ -1682,8 +2497,12 @@ class ContinuousCognition:
         判不了（节点缺失/无戳）一律当新——宁可漏拦不误杀。"""
         ea = ci.extra_attrs or {}
         basis = [str(b) for b in (ea.get("basis") or [])]
+        basis = [b for b in basis
+                 if not b.startswith(("话语_", "回答记录"))]
         if not basis:
-            return True
+            # 过滤后为空 = 念头全部建立在用户话语上——那不是她经历过
+            # 的事，没有"新料"可言 → 不可说（2026-11-18 复读实修语义）。
+            return False
         with self.kg._lock:
             for b in basis:
                 n = self.kg.nodes.get(b)
@@ -1733,6 +2552,119 @@ class ContinuousCognition:
             return 0.0
         return len(a & b) / max(1, len(a | b))
 
+    def _revisit_reason(self, ci, now: float) -> str:
+        """旧情景记忆的"有理由重访"判据（2026-11-25）。
+
+        旧事一律按 no_new_proposition 拦会把"有意思、真感兴趣的往事"
+        一起埋掉——但无差别放行又退回复读。本闸取交集：
+
+          ① basis 里有**她真实经历过的**旧情景节点（episodic、非用户
+             话语、非内部痕迹），且 node_born ≥ revisit_min_age_s；
+          ② 有**真实兴趣锚**：该旧事一跳邻域存在 Self→喜欢 的目标边
+             （权 ≥ revisit_interest_min），或旧事本身 self_defining
+             （反复被情绪重提的日子）；兴趣锚用图边，不是话里说说；
+          ③ **隔得够久**：这批旧料距上次重访 ≥ revisit_min_gap_s；
+          ④ **没超次数**：7 天内同一批旧料重访 < revisit_max_per_week。
+
+        四条全中才返回理由串（写进 act_type），任一不成立返回 ""。
+        fail-closed：判不了（节点缺失/图锁失败）一律不放行。"""
+        ea = ci.extra_attrs or {}
+        if str(ea.get("kind") or "") == "commitment":
+            return ""                              # owed 通道已覆盖，不重复
+        try:
+            import self_graph as _SG
+            prefs = {str(p.get("target")): float(p.get("weight") or 0.0)
+                     for p in _SG.get_preferences(self.kg)
+                     if float(p.get("weight") or 0.0) >= float(
+                         self.cfg.get("revisit_interest_min", 0.2))}
+        except Exception:                            # noqa: BLE001
+            return ""
+        if not prefs:
+            return ""
+        min_age = float(self.cfg.get("revisit_min_age_s", 24 * 3600))
+        with self.kg._lock:
+            old_nodes = []
+            for b in (ea.get("basis") or []):
+                n = self.kg.nodes.get(str(b))
+                if n is None or str(getattr(n, "label", "") or ""
+                                    ).startswith("declarative-episodic") is False:
+                    continue
+                # 只让"她经历过的往事"过关：内部痕迹（思考/表达/行动
+                # 流水/假设）不是可回忆的情景，放行它们=把日志当往事讲。
+                # "情节*—剧情_*"是真实情景节点，保留。
+                if str(n.id).startswith(
+                        ("话语_", "回答记录", "思考_", "反思_", "表达_",
+                         "行动_", "Activity_", "询问", "请求", "用户表达")):
+                    continue
+                # "事件: <别人的原话>"不是她自己的经历（回忆通道此前
+                # 237 次全捞这一句"晚上好，玩的还开心吗"就是它）。
+                if str(n.id).startswith("事件: ") and str(n.id)[3:].strip():
+                    _body = str(n.id)[3:].strip()
+                    if any(k in _body for k in ("吗", "?", "？", "你好",
+                                                "晚上好", "中午好", "早上好")):
+                        continue
+                if is_internal_trace(n):
+                    continue
+                if now - self._node_born(n) < min_age:
+                    continue
+                old_nodes.append(n)
+            if not old_nodes:
+                return ""
+            # ② 兴趣锚：旧事本身 self_defining，或其一跳邻域命中偏好目标
+            anchored = False
+            for n in old_nodes:
+                nea = n.extra_attrs or {}
+                if nea.get("self_defining"):
+                    anchored = True
+                    break
+                for e in self.kg.edges:
+                    # 真实图边是 Edge 对象（.src/.dst），旧测试桩用 dict；
+                    # 两者都兼容，否则每拍 AttributeError 打断表达评估。
+                    _src = str(e.src) if hasattr(e, "src") else str(e.get("src"))
+                    _dst = str(e.dst) if hasattr(e, "dst") else str(e.get("dst"))
+                    if _src == n.id and _dst in prefs:
+                        anchored = True
+                        break
+                    if _dst == n.id and _src in prefs:
+                        anchored = True
+                        break
+                if anchored:
+                    break
+            if not anchored:
+                return ""
+            # ③④ 节流：同批旧料的共享戳（last_shared_ts 取最早的一次）
+            gap = float(self.cfg.get("revisit_min_gap_s", 12 * 3600))
+            cap = int(self.cfg.get("revisit_max_per_week", 2))
+            for n in old_nodes:
+                na = n.extra_attrs or {}
+                last = float(na.get("last_revisit_ts") or 0.0)
+                if last and now - last < gap:
+                    return ""
+                hits = [t for t in (na.get("revisit_hits") or [])
+                        if now - t < 7 * 24 * 3600]
+                if len(hits) >= cap:
+                    return ""
+            return "revisit_interest"
+
+    def _mark_revisit(self, ci, now: float):
+        """重访投递成功后记戳（与 _mark_emotion_recall 同族，写侧独立）。"""
+        try:
+            with self.kg._lock:
+                for b in (ci.extra_attrs or {}).get("basis") or []:
+                    n = self.kg.nodes.get(str(b))
+                    if n is None or not str(getattr(n, "label", "") or ""
+                                            ).startswith("declarative-episodic"):
+                        continue
+                    ea = n.extra_attrs or {}
+                    ea["last_revisit_ts"] = now
+                    hits = [t for t in (ea.get("revisit_hits") or [])
+                            if now - t < 7 * 24 * 3600]
+                    hits.append(now)
+                    ea["revisit_hits"] = hits[-8:]
+                    n.extra_attrs = ea
+        except Exception:                            # noqa: BLE001
+            logger.debug("[CC] 重访问隔记账跳过", exc_info=True)
+
     def _cg_allows(self, ci, now: float) -> bool:
         """命题级三通道判据（2026-10-31 交际记账 P1）。只约束"要不要主动
         再说一遍"，不约束学习/扩散/兴趣/内部思考——交际状态管嘴不管脑子。
@@ -1749,6 +2681,18 @@ class ContinuousCognition:
             # act_type 在表达后才写入，这里只看 kind+cstate。
             if str(ea.get("kind") or "") == "commitment"                     and ea.get("cstate") == "ready":
                 return True
+            # 观点发展豁免（2026-11-11 表达重构）：对已分享主题的新结论
+            # （viewpoint_ts 晚于全部材料分享戳）= 新命题，不是"再说一遍"
+            # （任务书 §三-1：P1 判命题是否重复，不封锁整个主题）。
+            if float(ea.get("viewpoint_ts") or 0.0) > 0.0:
+                _mx = 0.0
+                for _b in (ea.get("basis") or []):
+                    _n3 = self.kg.nodes.get(str(_b))
+                    if _n3 is not None:
+                        _mx = max(_mx, float((_n3.extra_attrs or {})
+                                             .get("last_shared_ts") or 0.0))
+                if 0 < float(ea["viewpoint_ts"]) <= float(now or 0.0)                         and float(ea["viewpoint_ts"]) > _mx:
+                    return True
             pairs, cg_map = [], {}
             with self.kg._lock:
                 for b in (ea.get("basis") or []):
@@ -1779,6 +2723,12 @@ class ContinuousCognition:
                 ea["act_type"] = "remind"
                 ea["remind_targets"] = _rs
                 return True
+            # 旧情景记忆的有理由重访（2026-11-25）：真经历过 + 有兴趣锚
+            # + 隔得够久 + 没超次数，标成回忆放行；判不了仍按重复拦。
+            _rv = self._revisit_reason(ci, now)
+            if _rv:
+                ea["act_type"] = _rv
+                return True
             return False
         except Exception:                            # noqa: BLE001
             return True
@@ -1801,19 +2751,31 @@ class ContinuousCognition:
             if not commits:
                 return
             # 认领（直达 + 通用）
+            # O6 修复（2026-11-29 性能审计）：旧实现 O(C×N) 嵌套全图扫描，
+            # 且 norm_key 对每 (承诺,节点) 对重复计算。改为单次遍历预收集
+            # 候选（norm_key 只算一次），承诺循环只扫候选表。
+            with self.kg._lock:
+                _cands = []
+                for n in self.kg.nodes.values():
+                    _nea0 = n.extra_attrs or {}
+                    if _nea0.get("result_of"):
+                        continue
+                    _cands.append((
+                        n,
+                        str(_nea0.get("for_commitment") or ""),
+                        _cs.norm_key(str(n.id)),
+                        _cs.norm_key(str(_nea0.get("text") or
+                                         _nea0.get("query") or "")),
+                        _nea0.get("results"),
+                    ))
             with self.kg._lock:
                 for _cn, _cea in commits:
                     _ck = _cs.norm_key(str(_cea.get("target_key") or ""))
                     if not _ck:
                         continue
-                    for n in list(self.kg.nodes.values()):
+                    for (n, _fc, _nk, _tk, _results) in _cands:
                         _nea = n.extra_attrs or {}
-                        if _nea.get("result_of"):
-                            continue
-                        _direct = str(_nea.get("for_commitment") or "") == _cn.id
-                        _nk = _cs.norm_key(str(n.id))
-                        _tk = _cs.norm_key(str(_nea.get("text") or
-                                               _nea.get("query") or ""))
+                        _direct = _fc == _cn.id
                         _generic = (_ck in _tk or _ck == _nk) and \
                             str(n.id).startswith("搜索记录_")
                         if _generic and not _cs.record_relevant_for_target(
@@ -2030,6 +2992,8 @@ class ContinuousCognition:
             return None
         if self._has_new_evidence(ci, now):
             return None                            # 带新证据，永远放行
+        if self._revisit_reason(ci, now):
+            return None                            # 有理由的旧事重访，不判反刍
         ea = ci.extra_attrs or {}
         cur_core = self._core_basis(ea.get("basis") or [])
         sim_max = float(self.cfg.get("semantic_repeat_sim", 0.86))
@@ -2077,9 +3041,24 @@ class ContinuousCognition:
         ea = ci.extra_attrs
         goal = str(ea.get("reply_goal") or "")
         basis = [str(b) for b in (ea.get("basis") or [])]
+        # 用户话语不是她的表达素材（2026-11-18 凌晨复读实修：她把用户
+        # 22:45 的"嗯，玩一会"在 00:28 主动复读——听者的话永远不该是
+        # 她开口的理由。三处判定统一排除话语/回答记录节点——那是"她
+        # 听到过"，不是"她经历过"。）
+        basis = [b for b in basis
+                 if not b.startswith(("话语_", "回答记录"))]
         if not goal or not basis:
             return False
         bset = set(basis)
+        # 观点发展豁免（2026-11-11 表达重构）：viewpoint_ts 晚于全部
+        # 材料的分享戳 → 同材料上的**新结论/新态度**，是延伸不是复读
+        # （任务书 §三-2"阻止机械复用，不阻止观点发展"）。
+        _vp = float(ea.get("viewpoint_ts") or 0.0)
+        # 旧事重访豁免（2026-11-25）：与 _cg_allows 同一判据，避免命题闸
+        # 放行却被本闸（30min 同族近窗）再拦回去。
+        if self._revisit_reason(ci, now):
+            return False
+        _max_shared = 0.0
         with self.kg._lock:
             known_material = 0
             all_told = True
@@ -2103,9 +3082,39 @@ class ContinuousCognition:
                 if self._node_born(n) > shared:
                     all_told = False              # 分享之后材料自己又更新过
                     break
+            for b in basis:
+                _n2 = self.kg.nodes.get(b)
+                if _n2 is not None:
+                    _max_shared = max(_max_shared, float(
+                        (_n2.extra_attrs or {}).get("last_shared_ts") or 0.0))
+            if 0 < _vp <= now and _vp > _max_shared:
+                return False                      # 观点发展：新结论晚于上次分享
+                # （_vp<=now 防御：未来时间戳=伪造/时钟错，豁免失效——
+                #   观点发展回退为普通判据，宁可少豁免不放行伪造）
             if all_told and known_material:
                 return True                       # 同族原配方全旧料 = 复读
             # 有（或疑似有）新原料 → 保留原有的 30min 同族近窗节流
+            # M1 完成（2026-11-12 发酵器审计）：近窗此前对"含未分享新
+            # 材料"的 CI 照压——新发现 30min 内说不出（发酵器审计 M1）。
+            # 豁免条件（保守）：basis 含至少一个从未分享的材料节点
+            # （digestion 产物/新体验衍生）→ 本段近窗跳过。防滥用：
+            # 换配方伪造由 all_told 段把守（同料异配方在第一段已放行，
+            # 到这里说明确实有新料）；P1 命题级去重原样保留。
+            _has_unshared = False
+            for b in basis:
+                if str(b).startswith(("话语_", "回答记录")):
+                    continue        # 用户话语不算她的未分享新料
+                _n2 = self.kg.nodes.get(str(b))
+                if _n2 is not None and not (_n2.extra_attrs or {}).get(
+                        "last_shared_ts"):
+                    _has_unshared = True
+                    break
+            # 2026-11-18 再修：digestion_type 限定收紧误伤普通 CI 的
+            # 真新料延伸（场景 2/4）——豁免恢复原条件（含未分享材料即
+            # 豁免近窗）；换皮重复的拦截改由 _express 的**实体重合判重**
+            # 与**用户话语复述拦截**承担（内容级判定比资格级判定准）。
+            if _has_unshared:
+                return False
             for n in self.kg.nodes.values():
                 e = n.extra_attrs or {}
                 if n is ci or e.get("type") not in self._INTENTION_TYPES:
@@ -2121,6 +3130,32 @@ class ContinuousCognition:
                 if ob and len(ob & bset) / max(len(ob | bset), 1) >= 0.5:
                     return True
         return False
+
+    _SOCIAL_GOALS = frozenset({"follow_up", "empathize", "celebrate"})
+    _SOCIAL_ACTS = frozenset({"sharing", "emotion_expression"})
+
+    def _social_lane(self, ci, now) -> bool:
+        """社交表达通道判定（2026-12-02 三动机分流）：
+        CI 带社交意图（reply_goal / dialogue_act / act_type=revisit）且
+        有真实社交上下文（_social_context.ok）。认知表达仍走原证据闸：
+        本函数返回 False 时行为与改动前逐字一致。"""
+        if not (self.config or {}).get("social_expression_enabled", True):
+            return False
+        # 最小宿主（测试桩）缺 _social_context 时 fail-closed 到认知通道，
+        # 保持旧测试行为逐字不变（社交通道是一种扩展，不是默认路径）。
+        _sc_fn = getattr(self, "_social_context", None)
+        if not callable(_sc_fn):
+            return False
+        ea = ci.extra_attrs or {}
+        goal = str(ea.get("reply_goal") or "")
+        act = str(ea.get("dialogue_act") or "")
+        atype = str(ea.get("act_type") or "")
+        _social = (goal in self._SOCIAL_GOALS or act in self._SOCIAL_ACTS
+                   or atype == "revisit_interest")
+        if not _social:
+            return False
+        sc = _sc_fn(now)
+        return bool(sc.get("ok"))
 
     def _evaluate_expression_v2(self, now, cooldown_ok, hour_count):
         """表达决策 v2。四类判定（verdict）：
@@ -2145,6 +3180,10 @@ class ContinuousCognition:
                                float(self.cfg["form_threshold"]))
         dedup_win = float(self.config.get("expression_dedup_window_s", 1800))
         cap = int(self.cfg.get("max_expressions_per_hour", 6))
+        # 社交通道判定：最小宿主（测试桩）无此方法 ⇒ 恒 False，v2 行为
+        # 与改动前逐字一致；生产实例有它，才可能走社交资格路径。
+        _soc_lane = getattr(self, "_social_lane", None)
+        _soc_lane = _soc_lane if callable(_soc_lane) else (lambda *_a: False)
         best, best_val = None, 0.0
         _best_key = None                      # (owed?, val) 字典序：owed 先还
         # 候选池升级（2026-10-17 解除标签垄断）：沟通类逐字照旧（含空泛
@@ -2154,6 +3193,34 @@ class ContinuousCognition:
         for ci in self._expression_candidates():
             ea = ci.extra_attrs
             if ea.get("status") != ST_READY:
+                continue
+            # faded（发酵估值出局）不再主动进入候选池——知识与历史保留，
+            # 日后邻域真发展时发酵层推离 faded 自然回归
+            if _TF is not None and str(
+                    (ea.get("ferm") or {}).get("state") or "") == "faded":
+                continue
+            # ── P5.37 defer 退避：无新证据不逐拍全量重评 ──────────────
+            # eligibility_no_evidence 的 defer 是结构性结局，念头每拍都被
+            # 重评（实测 2042 次/8h 空转）。规则：距上次 defer 不足 recheck
+            # 窗口且 last_change_ts 未更新（无新证据）→ 本拍跳过。新证据
+            # （实质变化必更 last_change_ts）一到自动恢复评估；commitment
+            # 豁免（owed 交付重试不受退避约束，与 P5.11 豁免同源）。
+            _ldt = float(ea.get("last_defer_ts") or 0.0)
+            if (_ldt and str(ea.get("kind") or "") != "commitment"
+                    and now - _ldt < float(self.config.get(
+                        "expression_defer_recheck_s", 120))
+                    and float(ea.get("last_change_ts") or 0.0) <= _ldt):
+                continue
+            # ── C-3 suppress 冷却（2026-11-11）：与 defer 退避同构，独立
+            # 键 last_suppress_ts——两状态互不污染。duplicate_recent/命题
+            # 级去重/小时帽在证据不变时是结构性重复结局，冷却期内跳过全量
+            # 重评；新证据（last_change_ts 更新）立即失效；commitment 豁免；
+            # 到期自动恢复，永不永久压制。
+            _lst = float(ea.get("last_suppress_ts") or 0.0)
+            if (_lst and str(ea.get("kind") or "") != "commitment"
+                    and now - _lst < float(self.config.get(
+                        "expression_suppress_cooldown_s", 120))
+                    and float(ea.get("last_change_ts") or 0.0) <= _lst):
                 continue
             # ── P5.11 P-a：纯枢纽 basis 不进 LLM 表达评估（pre-LLM 闸）──
             # owed 交付豁免：commitment 的账本驱动重表达不受 basis 构成影响。
@@ -2175,12 +3242,33 @@ class ContinuousCognition:
                     if len(_sc_map) > 64:
                         _sc_map.clear()
                     _sc_map[_sc_key] = _sc
-                if _sc[0]:
+                # 社交通道豁免（2026-12-02）：社交念头的 basis 天然是"用户/
+                # 兴趣"枢纽，不是事实枢纽刷屏；真实上下文由 _social_lane
+                # 独立核验，放行到资格闸后仍受 bar/去重/出口治理把守。
+                _soc_hub = (self.config or {}).get("social_expression_enabled", True) \
+                    and _soc_lane(ci, now)
+                if _soc_hub:
+                    ea["expression_lane"] = "social"
+                if _sc[0] and not _sc[1].get("self_ref") and not _soc_hub:
+                    # self_ref 豁免（2026-11-11 生命周期审查）：hub_only 的
+                    # 三类枢纽定义（PROTECTED_IDS/INTERNAL_TYPES/
+                    # SELF_SPACED_PREFIXES）恰好全覆盖纯自我念头 basis
+                    # （Self + 能力_自我反思）——self_ref 资格通道开在
+                    # 资格闸，而本闸在它**之前**，纯元认知念头永远到不了
+                    # 资格闸（16:51 能说出口只因 basis 恰好带"流畅度"）。
+                    # 元认知的"证据"就是自身状态：放行到资格闸，防洪水
+                    # 仍由 bar/去重/限速/审计把守。_sc[1] 已缓存，零额外
+                    # 普查成本。
                     self._log_express_eval(ci, {
                         "verdict": "defer", "reason": "hub_only_basis",
                         "content_class": "statement",
                         "evidence": _sc[1]},
                         now)
+                    # P5.37 补漏第二条（核心修复冲刺 2026-11-10）：hub_only
+                    # 是纯 basis 构成的结构性结局——basis 不变它永远成立，
+                    # 不盖退避戳则每拍全量重评+打日志空转（8h 实测 522 次）。
+                    # 新证据会更新 last_change_ts → 缓存键改变 → 自然重评。
+                    ea["last_defer_ts"] = now
                     continue
             ev = self._basis_evidence(ea.get("basis", []))
             goal = str(ea.get("reply_goal") or "")
@@ -2224,9 +3312,13 @@ class ContinuousCognition:
                 verdict, reason = "suppress", "rate_limit_hour"
             elif self._is_duplicate_recent(ci, now, dedup_win):
                 verdict, reason = "suppress", "duplicate_recent"
-            elif not inquiry and not self._cg_allows(ci, now):
+            elif (not inquiry and not self._cg_allows(ci, now)
+                  and not _soc_lane(ci, now)):
                 # 命题级去重（P1）：basis 里没有任何"没讲过的命题"也没有
-                # 提醒语境 → 这条 CI 内部继续活着，但不再主动宣布
+                # 提醒语境 → 这条 CI 内部继续活着，但不再主动宣布。
+                # 社交通道豁免（2026-12-02）：延续旧话题本来就是讲过的
+                # 命题，"必须有新命题"与社交表达本质冲突；真实性由
+                # 语境门槛保证，仍受出口治理（复读/归属/泄漏）约束。
                 verdict, reason = "suppress", "no_new_proposition"
             elif inquiry:
                 mot, msrc = self._motivation_present("curiosity")
@@ -2239,7 +3331,25 @@ class ContinuousCognition:
                 else:
                     verdict, reason = "defer", "below_inquiry_bar"
             else:
-                if not (ev["episodic"] or ev["emotion"] or ev["concept_hot"]):
+                # 三动机分流（2026-12-02）：认知表达保留原证据闸；社交表达
+                # 走语境资格（真实话题/兴趣/用户近况 + social 动机），不要求
+                # 新认知增量——但前置的成本闸（小时帽/去重/命题去重）与后置
+                # 的 LLM 出口治理（出处/归属/泄漏/复读）全部照旧，绝不因为
+                # 换了通道就允许凭空编造。
+                _soc = _soc_lane(ci, now)
+                if _soc:
+                    ea["expression_lane"] = "social"
+                    mot, msrc = self._motivation_present("social")
+                    if not mot:
+                        verdict, reason = "defer", "no_social_motivation"
+                    elif val >= bar_stmt:
+                        verdict, reason = "express", "social_context_bar_met"
+                    else:
+                        verdict, reason = "defer", "below_bar"
+                elif not (ev["episodic"] or ev["emotion"] or ev["concept_hot"]
+                          or ev.get("self_ref")):
+                    # self_ref（2026-11-10）：自我反思念头获资格，语义
+                    # 见 _basis_evidence；真假防线后移至语义审查层。
                     verdict, reason = "defer", "eligibility_no_evidence"
                 elif goal in ("follow_up", "empathize"):
                     mot, msrc = self._motivation_present("social")
@@ -2260,11 +3370,66 @@ class ContinuousCognition:
                 "suppression_score": round(supp, 3),
                 "bar": round(bar_inq if inquiry else bar_stmt, 3),
                 "content_class": "inquiry" if inquiry else "statement",
+                "expression_lane": str(ea.get("expression_lane") or "cognitive"),
                 "evidence": ev, "cooldown_floor_ok": cooldown_ok,
                 "suppression_terms": why}
             self._log_express_eval(ci, ea["expression_eval"], now)
             if verdict == "defer":
+                # P5.37 退避锚点：记录本次 defer 时刻（配合循环入口的
+                # recheck 窗口跳过；新证据经 last_change_ts 自动解除）。
+                ea["last_defer_ts"] = now
                 self._defer_to_interest(ci, reason)
+            elif verdict == "suppress":
+                # C-3 退避锚点（2026-11-11）：suppress 三源（小时帽/
+                # duplicate_recent/命题级去重）统一盖 last_suppress_ts，
+                # 入口冷却跳过全量重评；键独立于 last_defer_ts，两状态
+                # 互不污染；不调 _defer_to_interest（意图状态/衰减不动，
+                # suppress 是"这拍不必再评"不是"意图退避"）。
+                ea["last_suppress_ts"] = now
+                # ── 陈旧 ready 占位退场（2026-12-08 安静诊断修复）──────
+                # 老问题：duplicate_recent 只盖时间戳、不改意图状态；一个
+                # novelty=0/drive_support=0 的旧念头靠 social 驱力回充
+                # （activation 恒 1.0）+ TF hold（_hold_live）绕过 stale 出口，
+                # 每 2 分钟被重评一次却永远 ready，把真新候选挡在评估位外
+                # （实测 CI_726128124 占位 2.5h/76 次 → 生产零投递）。
+                # 出口只对"被 duplicate_recent 压制 + 材料长期无实质变化"
+                # 的 ready 念头生效：距 last_change_ts 超窗即 DISCARD。
+                # ① 新料一到 last_change_ts 更新→自动免疫；② commitment
+                # （owed 交付）豁免；③ 只数 duplicate_recent，不误伤小时帽/
+                # 命题级去重；④ 不碰任何闸/NO_SPEAK/频率/冷却/证据闸。
+                if (reason == "duplicate_recent"
+                        and str(ea.get("kind") or "") != "commitment"):
+                    _lct = float(ea.get("last_change_ts")
+                                 or ea.get("born_ts") or 0.0)
+                    _fst = float(ea.get("dup_press_since") or 0.0)
+                    # 起算点=第一次被压制的时刻（不是 born_ts——离线回填的
+                    # 旧 CI born 很早，首压即退会误杀；且新料一到 last_change_ts
+                    # 更新必须重置，自动免疫）。last_change_ts 前进→新一轮压制。
+                    if _fst <= 0 or _lct > _fst:
+                        _fst = now
+                        ea["dup_press_since"] = now
+                    _retire_s = float(self.config.get(
+                        "stale_ready_retire_s",
+                        self.cfg.get("stale_ready_retire_s", 1800)))
+                    if (now - _fst) > _retire_s:
+                        with self.kg._lock:
+                            ea["status"] = ST_DISCARDED
+                            ea["discarded_at"] = now_str()
+                            ea["discard_reason"] = "stale_ready_duplicate"
+                            self._evo.note_node_updated(
+                                ci.id, {"status": ST_DISCARDED})
+                        logger.info(
+                            "[CC] 意图丢弃: %s (陈旧ready占位: duplicate_recent "
+                            "连续压制 %.0fs 无新料)", ci.id, now - _fst)
+                        try:
+                            import fas_log
+                            fas_log.get_logger(fas_log.COGNITION).info(
+                                "intention_retire",
+                                f"{ci.id} stale_ready_duplicate",
+                                ci=ci.id, reason="stale_ready_duplicate",
+                                pressed_s=round(now - _fst, 1))
+                        except Exception:          # noqa: BLE001
+                            pass
             if verdict == "express":
                 # owed 优先（2026-11-01 实锤）：就绪承诺的交付是欠用户的
                 # 话——按 val 纯 argmax 会被"每拍重生 intensity 1.0 然后
@@ -2390,11 +3555,20 @@ class ContinuousCognition:
                     # P5.19 min2：旧行无 epistemic 字段一律保守按
                     # utterance（她说过≠事情发生过）——风事件实证：
                     # 17:08 的幻觉回复 2 分钟后被她自己当作观察续写。
-                    lines.append(f"- {tm} 我答：{sr[:90]}")
+                    # P5.28（"我答："前缀泄漏根修）：旧行"- 我答：…"是
+                    # 话轮式标记，语言层把它当作她说话的格式原样复刻
+                    # （R3-B 实锤：主动表达以"我答：刚试了个新流派…"开头）。
+                    # 改为引号记录式（过去时描述+引号包原文）——行读起来
+                    # 是记录条目而非可续写的话轮；用户行的"用户说："保留
+                    # （scene_for_ci cc:4391 依赖该字面判定，且用户行不在
+                    # 她生成话语的模仿路径上）。
+                    lines.append(f"- {tm} 我回答过：“{sr[:90]}”")
             if lines:
-                lines = ["（以下为我方与用户的发言原文。'我答/我主动说过'"
-                         "是我的话，只证明我说过，不证明所说内容真的"
-                         "发生过；环境/经历细节以真实记录段为准）"] + lines
+                lines = ["（以下为我方与用户的发言原文。'我回答过'标记的是"
+                         "我此前的回答——引号内是当时的原话，只是记录，"
+                         "不证明所说内容真的发生过，也不是要接着说的话头，"
+                         "更不要在新的话里复用这个标记；'我主动说过一句话'"
+                         "同理。环境/经历细节以真实记录段为准）"] + lines
             return lines or None
         except Exception:                            # noqa: BLE001
             return None
@@ -2424,6 +3598,13 @@ class ContinuousCognition:
                        else "用户" if act == "user" else (act or "?"))
                 # 跨天事件带真实日期（ts_str 只有时刻——"前天"类问题需要日期）
                 ts_ = float(e.get("ts") or 0)
+                # 默认活跃账本只看最近 24h（2026-11-25 实锤）：11-23 那
+                # 6 条旧对局霸占 k=8 的前 6 格，18:25 之后 browse/wiki/
+                # track 的新料排在后面，连 E 编号都分不到 —— 发言时
+                # 手里只有旧战绩，只能 NO_SPEAK。按话题回溯时 words
+                # 非空，保留全史扫描，回答"上次打到多少层"仍可翻旧账。
+                if not words and ts_ and (time.time() - ts_) > 24 * 3600:
+                    continue
                 if ts_ and time.localtime(ts_).tm_yday != time.localtime().tm_yday:
                     tm = time.strftime("%m-%d %H:%M", time.localtime(ts_))
                 else:
@@ -2440,9 +3621,16 @@ class ContinuousCognition:
                 if len(out) >= (k * 6 if words else k):
                     break
             # 主题过滤（渲染行含本轮概念词才保留；全无命中回落近窗原样）
+            # 2026-11-26 追问轮事实段修复：话题检索翻全史时，旧 ACTION（如
+            # 11-23 杀戮尖塔）会按概念词命中并占满 k 格，把**当下刚发生的
+            # 浏览**挤出去——用户追问"里面有什么/你不是说随便看了看吗"时
+            # 她手里只剩旧战绩，只能答"没看呢"越答越离题。给内部经历预留
+            # 2 格（话题模式下），确保近窗浏览必有位置；话题无命中仍回落
+            # 到 k 格原样（不改变"上次玩X"翻旧账的行为）。
+            _reserve = 2 if (words and k >= 4) else 0
             if words and out:
                 _hits = [ln for ln in out if any(w in ln for w in words)]
-                out = (_hits or out)[:k]
+                out = (_hits or out)[:max(1, k - _reserve)]
             # 台账标题级并流（2026-10-19）：浏览/调研不写 ACTION 账本，
             # 曾被叙述成"没有做任何事"。台账里真实记录过的活动（标题级）
             # 补进同一事实段；只列已记录的，不虚构、不要求登记内部节拍。
@@ -2541,6 +3729,51 @@ class ContinuousCognition:
             return out
         return out
 
+    def _load_digestion_state(self) -> dict:
+        """读 digestion 幂等状态（digestion/steam_companion 块）。状态在
+        activities_state.json 已有落点，与 activities 模块共用；读不到就
+        空态（无副作用，下一次正常写回）。"""
+        import os as _os
+        import json as _json
+        p = getattr(self, "activities_state_path", None)
+        if not p or not _os.path.exists(p):
+            return {}
+        try:
+            d = _json.load(open(p, encoding="utf-8"))
+            if not isinstance(d, dict):
+                return {}
+            return {k: dict(v) for k, v in d.items()
+                    if k in ("digestion", "steam_companion")
+                    and isinstance(v, dict)}
+        except (OSError, ValueError):
+            return {}
+
+    def _save_digestion_state(self, part: dict):
+        """只回写 digestion/steam_companion 两块，保留其它活动状态。
+        读-改-写 + 原子替换（tmp+replace），与 activities._save_state 同纪律；
+        写失败静默但留痕，不炸主循环。"""
+        import os as _os
+        import json as _json
+        p = getattr(self, "activities_state_path", None)
+        if not p or not isinstance(part, dict):
+            return
+        try:
+            d = {}
+            if _os.path.exists(p):
+                d = _json.load(open(p, encoding="utf-8"))
+            if not isinstance(d, dict):
+                d = {}
+            for k in ("digestion", "steam_companion"):
+                if k in part and isinstance(part[k], dict):
+                    d[k] = part[k]
+            tmp = p + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                _json.dump(d, f, ensure_ascii=False, indent=1)
+            _os.replace(tmp, p)
+        except (OSError, ValueError):
+            logger.debug("[CC] digestion 状态写回失败（不影响本拍）",
+                         exc_info=True)
+
     def _activity_state_lines(self, window_s: float = 6 * 3600) -> list:
         """活动状态（activities_state）里各活动最近做过的对象：浏览看过的
         标题、玩过的对局、读过的东西。这是"我刚才看了X"唯一的落盘凭据——
@@ -2582,11 +3815,18 @@ class ContinuousCognition:
             return out
         return out
 
-    def _recent_spoken(self, window_s: float = None):
+    def _recent_spoken(self, window_s: float = None, include_user: bool = True):
         """她近期真正说出口的话（epoch, 文本, 展示时刻）——**主动表达与
         被动回复都算**（2026-10-17 修复：18:11 主动逐字复读 18:10 的被动
         答案，因为回声材料只收 EXPRESSED CI、看不见 answer_question 写进
-        chat_log 的被动回复）。窗口默认取表达去重窗，与硬闸同源。"""
+        chat_log 的被动回复）。窗口默认取表达去重窗，与硬闸同源。
+
+        include_user（2026-12-02 归属修复）：默认 True 保留旧行为——用户话
+        混入回声账是当初为"别复述用户话" deliberately 加的（防复读），
+        但把它贴成【我最近已经说出口的话】会让语言层把用户话当成 Haru
+        自己说的（12-01 实锤：12:07/12:08/12:09 三句用户原话被列进
+        "我最近说过"）。渲染侧 _said_recent() 改传 False，只取真·她说的；
+        防复读硬闸 _spoken_ledger 仍用默认 True（那里用户话确实该拦）。"""
         if window_s is None:
             window_s = float(self.config.get(
                 "expression_dedup_window_s", 1800))
@@ -2637,6 +3877,30 @@ class ContinuousCognition:
             except Exception:                        # noqa: BLE001
                 pass
         # 按文本去重（同一句可能既是主动 EXPRESSED 又在 chat_log）
+        # 用户近窗话语进回声账本（2026-11-18 凌晨复读实修）：她把
+        # 用户 22:45 的"嗯，玩一会"在 00:28 主动复读——听者的话不
+        # 是她的素材，复述用户的话=没话找话。24h 窗（复述用户的话
+        # 无论隔多久都是复述）。解析失败的时间戳跳过。
+        # 2026-12-02：include_user=False 时整段跳过——"她说的话"材料
+        # 必须与"用户说的话"分家，否则 prompt 把用户的话归属给她。
+        if include_user:
+            try:
+                _user_cut = time.time() - 24 * 3600
+                for e in self.chat_log.recent(n=60) if self.chat_log else []:
+                    ui = str(e.get("user_input") or "").strip()
+                    if not ui or ui.startswith("(主动)"):
+                        continue
+                    iso = str(e.get("time") or "")
+                    try:
+                        uts = __import__("datetime").datetime.fromisoformat(iso).timestamp()
+                    except Exception:              # noqa: BLE001
+                        continue
+                    if uts >= _user_cut:
+                        out.append((uts, ui[:120],
+                                    time.strftime("%Y/%m/%d %H:%M:%S",
+                                                  time.localtime(uts))))
+            except Exception:                       # noqa: BLE001
+                pass
         seen, dedup = set(), []
         for item in sorted(out, key=lambda x: -x[0]):
             key = "".join(str(item[1]).split())
@@ -2648,8 +3912,298 @@ class ContinuousCognition:
 
     def _said_recent(self, k=3):
         """回声防御材料（LLM 侧）：告诉她哪些话已经讲过，由她自行不再复述
-        ——被动回复同样计入（_recent_spoken）。"""
-        return [(t[:120], ts) for _e, t, ts in self._recent_spoken()[:k]]
+        ——被动回复同样计入（_recent_spoken）。
+
+        2026-12-02 归属修复：这里只列**她自己**说过的话（include_user=False）。
+        用户的话不能顶着"我最近已经说出口的话"的标题进 prompt——既误导
+        主体归属，又让她避开用户刚说的话（话题延续的天然燃料）。防复读
+        硬闸 _spoken_ledger 仍含用户话，那条线不受影响。"""
+        return [(t[:120], ts) for _e, t, ts in
+                self._recent_spoken(include_user=False)[:k]]
+
+    # ── 话题回应状态（M2.2 2026-12-02）────────────────────────────
+    # 核心原则：已回应 ≠ 已结束；未回应 ≠ 一定值得提起。
+    # 判据只吃 chat_log 的**同轮配对**（一条记录里 user_input + system_response
+    # 天然就是"用户这句 / Haru 的回答"）与其后的真实用户话；不靠时间接近
+    # 或文本相似度擅自推断"已经回应过"。零新存储、零新数据库。
+    _TOPIC_ACK_ONLY = re.compile(
+        r"^(嗯+|哦+|噢+|好+|行|谢谢|收到了?|明白|知道了|ok|没事|随便|哈哈+|6|牛)"
+        r"[。！?！？~！~\s]*$", re.I)
+    _TOPIC_SHORT_REPLY = re.compile(
+        r"^(很?无聊|还行|挺好的?|一般|还好|不错|可以|凑合|差不多|就那样|"
+        r"嗯呢|对啊|是啊|是吗|真的吗)[。！?！？~！~\s]*$", re.I)
+
+    @staticmethod
+    def _norm_topic_key(s):
+        """话题规范化 key：复用 comm_state.norm 的字符归一（不引入新标准），
+        截 24 字与 M2.1 的 ui[:24] 同量级。"""
+        try:
+            import comm_state as _cs
+            return _cs.norm(s)[:24]
+        except Exception:                        # noqa: BLE001
+            return "".join(ch for ch in str(s or "") if ch.isalnum())[:24]
+
+    def _topic_response_state(self, rows, idx: int, now: float = None):
+        """判定 rows[idx] 这条用户话题的回应状态（真实同轮配对，零猜测）。
+
+        返回 (state, sub, detail)：
+          A unanswered    : 本轮 Haru 无实质回应（sr 空 / NO_SPEAK / 寒暄）
+          B open          : 已回应，且回应之后用户带来新交流（新问题 / 新观点 /
+                            实质补充）——重新进入候选的正当理由
+          C quiet         : 已回应，之后只有简短附和或无后续——降权，不封禁
+          D stop / closed : 用户明确叫停 / 自然收束（只剩 ack、寒暄）
+        """
+        e = rows[idx]
+        ui = str(e.get("user_input") or "").strip()
+        sr = str(e.get("system_response") or "").strip()
+        # D-stop：用户叫停优先级最高（延续 M2.1 剔除规则）
+        try:
+            import dialogue_signals as _ds
+            if _ds.is_topic_control(ui):
+                return "D", "stop", "topic_control"
+        except Exception:                        # noqa: BLE001
+            pass
+        # A：本轮没有实质回应
+        if (not sr or sr.upper() == "NO_SPEAK"
+                or self._TOPIC_ACK_ONLY.match(sr)):
+            return "A", "unanswered", "no_response"
+        # Haru 的回应是否是追问——追问后等待用户回答时话题仍开放，不等于
+        # "已回应、暂无交流空间"（否则会把自己刚问出口的话题强降权）。
+        sr_question = bool(re.search(r"[?？]", sr)) or sr.endswith(("吗", "呢", "吧"))
+        # Haru 回应之后，用户的后续真实发言（最多看 3 条，跳过主动话/残句）
+        _SOCIAL_FILLER = {"嗯", "好的", "好", "谢谢", "ok", "okay", "收到",
+                          "哈哈", "嗯嗯", "行", "在吗", "你好", "下午好", "早上好"}
+        followups = []
+        for j in range(idx + 1, len(rows)):
+            r2 = rows[j]
+            if r2.get("proactive"):
+                continue
+            u2 = str(r2.get("user_input") or "").strip()
+            if not u2 or u2.startswith("(主动)"):
+                continue
+            followups.append(u2)
+            if len(followups) >= 3:
+                break
+        if not followups:
+            if sr_question:
+                return "B", "open", "haru_asked_awaiting_reply"
+            return "C", "quiet", "no_followup"
+        nxt_ui = followups[0]
+        # D-closed：回应后用户的后续发言里出现确认/寒暄收束，且那之前没有
+        # 新的实质内容（"很无聊→谢谢"=自然收束；"很无聊→新观点"≠收束）。
+        for fu in followups:
+            if self._TOPIC_ACK_ONLY.match(fu) or fu in _SOCIAL_FILLER:
+                return "D", "closed", "ack_only"
+            if self._norm_topic_key(fu) and not self._TOPIC_SHORT_REPLY.match(fu):
+                break                            # 先有新内容 → 不是纯收束
+        # 相关性闸：下一句必须接在本话题上（锚点/文本重合），或本轮 sr 本身
+        # 就是追问（那下一句就是对追问的回答，天然相关）。否则是换了话题，
+        # 不能算"这个话题还有交流空间"。
+        related = False
+        try:
+            import comm_state as _cs
+            related = (_cs._anchor_hit(ui, _cs.norm(nxt_ui).lower())
+                       or _cs._contain(ui, nxt_ui) >= 0.35)
+        except Exception:                        # noqa: BLE001
+            related = self._norm_topic_key(ui) in self._norm_topic_key(nxt_ui)
+        if not related and not sr_question:
+            return "C", "quiet", "next_turn_unrelated"
+        # B：回应后有新交流——新问题 / 词表判定的 probe / 实质新内容。
+        # 简短情绪附和（"很无聊"/"还行"）是对追问的回答，不构成新交流空间。
+        try:
+            import comm_state as _cs
+            react = _cs.classify_reaction(nxt_ui)
+        except Exception:                        # noqa: BLE001
+            react = None
+        new_question = ("?" in nxt_ui or "？" in nxt_ui or react == "probe")
+        substantive = (len(self._norm_topic_key(nxt_ui)) >= 5
+                       and not self._TOPIC_SHORT_REPLY.match(nxt_ui))
+        if new_question:
+            return "B", "open", "new_question"
+        if substantive:
+            return "B", "open", "new_user_input"
+        return "C", "quiet", "short_reply_after_answer"
+
+    @staticmethod
+    def _topic_has_new_info(new_text, prev_text) -> bool:
+        """同一话题被重新提起时，是否带来真正的新信息（不是改写同一句）。"""
+        try:
+            import comm_state as _cs
+            a, b = _cs.norm(new_text), _cs.norm(prev_text)
+            if a == b:
+                return False
+            old = set(_cs.anchors(prev_text))
+            new = set(_cs.anchors(new_text))
+            if new - old:                        # 出现此前没有的实质锚点
+                return True
+            return len(a) > len(b) + 6           # 明显补充了新内容
+        except Exception:                        # noqa: BLE001
+            return str(new_text) != str(prev_text) \
+                and len(str(new_text)) > len(str(prev_text)) + 6
+
+    # ── 话题生命周期（M2.1 2026-12-02；M2.2 接入回应状态）──────────
+    # 72h 是**检索范围**，不是话题有效期：时间只降权、不删资格。判定优先级
+    # 复用现成信号（dialogue_signals 叫停词表 / no_response_turns / 软遗忘
+    # 降权思想），只读 chat_log，零新存储、零新数据库。
+    def _topic_candidates(self, now: float = None, maximum_age_s: float = None,
+                          limit: int = 4) -> list:
+        """从 chat_log 回捞「可自然重提」的旧话题，返回 [{text,ts,score,why}]。
+
+        只取 `user_input`（真·用户话），绝不读 system_response 当话题——
+        否则等于把 Haru 自己说过的话伪装成用户话题，重演 M1 修过的账本污染。
+        生命周期判据（分数越高越值得重提）：
+          · 明确叫停（is_topic_control，如"别提了"）→ 直接剔除；
+          · 已自然收束：用户随后「嗯/好/谢谢」类确认 → 降权；
+          · 反复提起却无新进展（同文本多次）→ 降权；
+          · 未回应/追问（含"?"、comm probe 词）→ 加权；
+          · 时间衰减：72h 内线性降到 0.25 floor（软遗忘同构，不删资格）。
+        M2.2：接入 _topic_response_state 的 A/B/C/D 回应状态——A 未回应加权、
+        B 有新交流空间保留、C 已回应暂无空间强降权（不封禁）、D 叫停剔除/
+        收束降权。同一 key 保留**最新**一条：只有带新信息才判为重新打开，
+        否则算重复无进展。每项附带 state/state_sub 供种子与审计复用。
+        """
+        import datetime as _dt
+        import re as _re
+        now = now if now is not None else time.time()
+        maximum_age_s = maximum_age_s if maximum_age_s is not None else float(
+            self.config.get("social_topic_window_s", 72 * 3600))
+        _skip = {"嗯", "好的", "好", "谢谢", "ok", "okay", "收到", "哈哈",
+                 "呵呵", "嗯嗯", "行", "在吗", "你好", "下午好", "早上好"}
+        _ack = _re.compile(r"^(嗯+|好+|行|谢谢|收到了?|明白|知道了|ok|没事|随便)$",
+                           _re.I)
+        _probe = _re.compile(r"然后呢|后来呢|怎么样了|接着说|展开|为什么|怎么回事|具体说")
+        try:
+            import dialogue_signals as _ds
+            _is_control = _ds.is_topic_control
+        except Exception:                        # noqa: BLE001
+            _is_control = lambda _t: False
+        rows = list(self.chat_log.recent(n=200) if self.chat_log else [])
+        # ① 收集真实用户话（按时间正序），带索引便于看"下一句"
+        utt = []
+        for i, e in enumerate(rows):
+            ui = str(e.get("user_input") or "").strip()
+            if not ui or ui.startswith("(主动)"):
+                continue
+            if e.get("proactive"):
+                continue
+            try:
+                ets = _dt.datetime.fromisoformat(str(e.get("time") or "")).timestamp()
+            except Exception:                    # noqa: BLE001
+                continue
+            if now - ets > maximum_age_s:
+                continue
+            utt.append((i, ets, ui))
+        # ② 逐条算生命周期分数（不修改任何图节点/账本）
+        by_key = {}
+        for idx, ets, ui in utt:
+            if ui in _skip or len(ui) < 4 or _is_control(ui):
+                continue
+            age_h = max(0.0, (now - ets) / 3600.0)
+            key = self._norm_topic_key(ui)
+            # M2.2：真实同轮配对判定回应状态（A/B/C/D）
+            state, sub, detail = self._topic_response_state(rows, idx, now)
+            # 同一话题重复提起：保留最新一条；只有带**新信息**才算重新打开，
+            # 否则按"重复无进展"强降权（不是永久封禁——新料出现仍可重开）。
+            prev = by_key.get(key)
+            if prev is not None:
+                if state == "D" and sub == "stop":
+                    continue
+                if self._topic_has_new_info(ui, prev["text"]):
+                    state, sub = "B", "reopened_with_new_info"
+                    detail = detail + "+new_info"
+                else:
+                    state, sub = "C", "repeat_no_progress"
+                    detail = detail + "+repeat"
+            # 时间衰减：72h → 0.25 floor（软遗忘同构，不删资格）
+            score = max(0.25, 1.0 - age_h / 72.0 * 0.75)
+            why = f"age_{age_h:.0f}h"
+            # 后续是否自然收束（紧邻的下一条用户话是确认/寒暄）
+            nxt = next((u for _i, _t, u in utt if _i > idx), "")
+            if _ack.match(nxt.strip()) or nxt.strip() in _skip:
+                score *= 0.5
+                why += "+closed"
+            # 未回应/追问 → 加权（这是"还没聊完"的正向信号）
+            if ("?" in ui or "？" in ui or _probe.search(ui)):
+                score = min(1.0, score * 1.25)
+                why += "+unresolved"
+            # M2.2 状态调权：A 加权、B 保留、C 强降权、D 叫停剔除/收束降权
+            if state == "A":
+                score = min(1.0, score * 1.15)
+                why += "+unanswered"
+            elif state == "B":
+                why += "+open_" + sub
+            elif state == "C":
+                score *= 0.30
+                why += "+quiet_" + sub
+            elif state == "D":
+                if sub == "stop":
+                    continue                     # 用户叫停优先级最高
+                score *= 0.5
+                why += "+closed_" + sub
+            by_key[key] = {"text": ui[:90], "ts": ets,
+                           "score": round(score, 3), "why": why,
+                           "state": state, "state_sub": sub,
+                           "response_detail": detail}
+        out = sorted(by_key.values(), key=lambda x: (-x["score"], -x["ts"]))
+        return out[:limit]
+
+    def _social_context(self, now: float = None) -> dict:
+        """社交语境读数（2026-12-02）：为"日常社交表达"提供**合法上下文来源**
+        ——不要求新认知增量，但必须有真实可指的上下文，不许凭空搭话。
+
+        只读现成数据，零新存储：
+          · 未完成话题：chat_log 近窗里用户说过、Haru 尚未自然收束的话题
+            （用用户最后几句话做锚；"嗯/好的/谢谢"这类寒暄不算话题）；
+          · 活跃兴趣：图上 interest.level≥0.25 的非脚手架节点；
+          · 用户近期活动：activities_state 的 browse/game 标题（6h 内）；
+          · 情绪回捞旧事：emotion_cued_recall 的结果（由 _express 传入时更准）。
+        返回 {"topics":[...], "interests":[...], "activities":[...],
+              "user_last": "...", "ok": bool}。ok=任一项非空。
+        用途：① v2 资格判断的社交通道；② prompt 的社交语境段。"""
+        import datetime as _dt
+        now = now if now is not None else time.time()
+        out = {"topics": [], "topic_details": [], "interests": [],
+               "activities": [], "user_last": "", "ok": False}
+        # ① 话题生命周期回捞（M2.1）：72h 检索范围，时间只降权不删资格；
+        # 只取 user_input，绝不读 system_response（防账本污染）。
+        try:
+            _tc = self._topic_candidates(now)
+            out["topic_details"] = _tc
+            out["topics"] = [x["text"] for x in _tc]
+            # user_last 仍取最近一条真实用户话（供"此刻"语境，不受生命周期筛选）
+            for e in reversed(list(self.chat_log.recent(n=60) if self.chat_log else [])):
+                ui = str(e.get("user_input") or "").strip()
+                if ui and not ui.startswith("(主动)") and not e.get("proactive"):
+                    out["user_last"] = ui[:120]
+                    break
+        except Exception:                            # noqa: BLE001
+            pass
+        # ② 活跃兴趣（复用 projects._interest_anchors 的门槛，只读扫描）
+        try:
+            anchors = []
+            with self.kg._lock:
+                for n in self.kg.nodes.values():
+                    it = (n.extra_attrs or {}).get("interest")
+                    lvl = float(it.get("level") or 0) if isinstance(it, dict) else 0.0
+                    if lvl < 0.25:
+                        continue
+                    nid = str(n.id)
+                    if nid.startswith(("ActionIntent_", "话语_", "回答记录")):
+                        continue
+                    anchors.append((lvl * float(n.activation or 0), nid))
+            anchors.sort(key=lambda x: -x[0])
+            out["interests"] = [nid for _s, nid in anchors[:3]]
+        except Exception:                            # noqa: BLE001
+            pass
+        # ③ 用户近期活动（复用 _activity_state_lines 已读的同一份状态）
+        try:
+            _act = getattr(self, "_activity_state_lines", None)
+            if callable(_act):
+                out["activities"] = [x for x in (_act() or [])][:3]
+        except Exception:                            # noqa: BLE001
+            pass
+        out["ok"] = bool(out["topics"] or out["interests"] or out["activities"])
+        return out
 
     def _spoken_ledger(self, k: int = 24):
         """她最近说出口的话（主动+被动）取 k 条，**不设时限窗**
@@ -2686,6 +4240,23 @@ class ContinuousCognition:
                     out.append((ets, sr))
             except Exception:                       # noqa: BLE001
                 pass
+        # 用户近窗话语进回声账本（2026-11-18 凌晨复读实修）：复述
+        # 用户的话=没话找话，用户的话也是她的"旧话"。24h 窗。
+        try:
+            _user_cut = time.time() - 24 * 3600
+            for e in self.chat_log.recent(n=60) if self.chat_log else []:
+                ui = str(e.get("user_input") or "").strip()
+                if not ui or ui.startswith("(主动)"):
+                    continue
+                iso = str(e.get("time") or "")
+                try:
+                    uts = __import__("datetime").datetime.fromisoformat(iso).timestamp()
+                except Exception:                  # noqa: BLE001
+                    continue
+                if uts >= _user_cut:
+                    out.append((uts, ui[:120]))
+        except Exception:                       # noqa: BLE001
+            pass
         out.sort(key=lambda x: -x[0])
         seen, dedup = set(), []
         for _ts, t in out:
@@ -2698,12 +4269,18 @@ class ContinuousCognition:
                 break
         return dedup
 
-    _GOAL_NAT = {  # reply_goal → 自然语言（机制标签不外显）
-        "empathize": "我想靠近一点，回应他刚才说的",
-        "information_seeking": "我有件事想问他",
-        "follow_up": "我想接着之前聊的事再说两句",
-        "share_related_knowledge": "我碰上了点东西，想分享给他",
+    # reply_goal → 内部选材方向（2026-11-24 13:28 照抄实锤后重写）。
+    # 旧版全是第一人称完整句，模型把"缘由"当台词逐字吐给用户
+    # （"我碰上了点东西，想分享给他"直接成了气泡）。现在只给方向
+    # 短语，并在 prompt 与出口闸两侧都禁止复述。
+    _GOAL_NAT = {
+        "empathize": "靠近并回应对方刚说的",
+        "information_seeking": "问清一件想确认的事",
+        "follow_up": "接着先前的话题往前走",
+        "share_related_knowledge": "分享刚接触到的材料",
+        "celebrate": "真诚地道贺",
     }
+    _GOAL_NAT_FALLBACK = "顺着当下材料自然聊两句"
 
     def build_proactive_user(self, ci, ctx: str, raw_dialog=None,
                              scene=None) -> str:
@@ -2717,13 +4294,124 @@ class ContinuousCognition:
         P5.14 S2：scene 可由调用方传入（_express 已判定的同一判定）；
         立场读数快照随 CI 留痕（表达↔立场关联审计用）。"""
         ea = ci.extra_attrs or {}
-        goal = self._GOAL_NAT.get(str(ea.get("reply_goal") or ""),
-                                  "心里有点东西，想自然地聊两句")
+        goal = self._GOAL_NAT.get(
+            str(ea.get("reply_goal") or ""),
+            getattr(self, "_GOAL_NAT_FALLBACK", "顺着当下材料自然聊两句"))
+        # 归纳念头锚定（M5 2026-11-21 生产实锤修复）：induction CI 的
+        # 价值在"模式思考"本身——它不在当前热点上下文里，生成时会被
+        # 更新鲜的素材顶掉（19:18 实锤：发现↔望远镜 的念头说出成了
+        # Alpöge 新闻播报，审计有据但主题漂移）。此处只锚定**话题方向**
+        # （draft 原文），怎么说仍由语言层决定；推断语气由
+        # epistemic_annotate 统一框定。
+        if str(ea.get("digestion_type") or "") == "induction" \
+                and str(ea.get("text") or "").strip():
+            # 念头原文仍进 prompt 锚定话题方向（去掉会漂移），但明确
+            # 标成内部参考：不许照抄其措辞，出口还有 _motive_leak_hit 兜底。
+            goal = (f"{goal}。本轮念头围绕一个尚未证实的推测展开"
+                    "（下面这句只是内部参考，不许复述它的措辞）："
+                    f"{str(ea.get('text'))[:90]}；"
+                    "措辞保留推测的分量。")
         if scene is None:
             _scene, _tone = scene_for_ci(ci, raw_dialog, self.kg)
         else:
             _scene, _tone = scene
         ea["scene"] = _scene      # 场景随 CI 留痕（气泡/审计可查这次话在哪定的调）
+        # 旧事重访（2026-11-25）：说过的事在够久之后可以再提，但必须像
+        # "想起来"那样说——带回忆的距离感，不许讲成刚发生的新经历。
+        if str(ea.get("act_type") or "") == "revisit_interest":
+            goal = (f"{goal}。这次说的是你早先经历过、现在又想起来的事："
+                    "用回忆的口吻讲它是什么时候的、当初怎么回事，"
+                    "别讲成刚发生的，也别只复述结论。")
+        # 社交表达许可（2026-12-02 三动机分流）：社交通道不要求新认知
+        # 增量——延续旧话题、轻闲聊、随口一句都在表达许可内。显式告知
+        # 语言层"这次不必拿出新发现"，抵消 system 里针对认知汇报的
+        # "要么新东西要么 NO_SPEAK" 指令被误套到社交场景。
+        if str(ea.get("expression_lane") or "") == "social":
+            # 场景定调冲突修正（2026-12-02 生产实锤）：SCENES["偶遇小事"]
+            # 写着"旧话题是背景记忆——别把它搬来当这次的结论"，与社交
+            # 许可直接矛盾，模型两头读到"可接旧话题/别搬旧话题"就选了
+            # NO_SPEAK。社交通道下旧话题不是背景、就是内容本身，只在
+            # 这一路覆盖 tone；认知通道的场景判据保持原样不动。
+            if _scene == "偶遇小事":
+                _tone = ("这次是顺着真聊过的事接着说——上面的旧话题不是背景，"
+                         "就是此刻可聊的内容；挑一个你和用户都还惦记的随口"
+                         "说一句，不用拔高成结论，也别硬跟刚撞见的小事缝在"
+                         "一起。")
+            goal = (f"{goal}。这次是日常交流，不是汇报新发现：沿用上面真实"
+                    "聊过的事、共同关心的话题或眼前的一点联想，随口说一句"
+                    "就可以；不需要新的结论或新证据，也别为凑新意硬拔高。"
+                    "仍然不许编造没发生过的事，不重复已经说过的话。")
+            # 社交语境的可指来源作为独立材料段（不是台词，是上下文）。
+            try:
+                sc = self._social_context()
+                _ctx_lines = []
+                # M2.2 跨段去重（在候选汇总阶段解决，不在 prompt 末尾做字符串
+                # 去重）：raw_dialog 已逐条给出"用户说：X"与"我回答过：…"，
+                # 同一话题不该再在社交语境段以"最近聊到的"/"想起一句"重复
+                # 出现。去重只针对**话题**来源；兴趣/活动是独立来源标识，
+                # 不参与合并，认知通道材料段也不受此处影响。
+                _raw_keys = set()
+                for _ln in (raw_dialog or []):
+                    if isinstance(_ln, dict):
+                        _txt = str(_ln.get("user_input") or "")
+                    else:
+                        _m = re.search(r"用户说：(.+)", str(_ln))
+                        _txt = _m.group(1) if _m else ""
+                    if _txt:
+                        _raw_keys.add(self._norm_topic_key(_txt))
+                _seen_ctx = set(_raw_keys)
+                _topics_uniq = []
+                # M2.3：C(已回应无新空间)/D(结束/叫停) 话题降为背景——
+                # 排序后置而非删除（保留 M1/M2.2 语义与判定材料），
+                # 让"最近聊到的"前几位优先展示仍有交流空间的话题。
+                _td = {self._norm_topic_key(x.get("text", "")): x
+                       for x in (sc.get("topic_details") or [])}
+                _ranked = sorted(
+                    (sc.get("topics") or []),
+                    key=lambda t: 1 if (_td.get(self._norm_topic_key(t), {})
+                                        .get("state") in ("C", "D")) else 0)
+                for _t in _ranked[:3]:
+                    _k = self._norm_topic_key(_t)
+                    if _k in _seen_ctx:
+                        continue
+                    _seen_ctx.add(_k)
+                    _topics_uniq.append(_t)
+                if _topics_uniq:
+                    _ctx_lines.append("最近聊到的：" + "；".join(_topics_uniq))
+                if sc.get("interests"):
+                    _ctx_lines.append("一直惦记的：" + "、".join(sc["interests"][:3]))
+                if sc.get("activities"):
+                    _ctx_lines.append("近期做的：" + "；".join(sc["activities"][:2]))
+                # M2.1 种子溯源：明确告诉语言层这句话从哪来，防止把
+                # 用户旧话讲成她刚经历的事、或把兴趣讲成新发现。
+                # M2.2：若该 seed_text 已在对话原文/topics 段出现，不再单独
+                # 注入（同一规范化条目只保留一次），但 basis 与来源标注仍在
+                # CI 的 extra_attrs 上，审计链不受影响。
+                _seed_src = str(ea.get("social_seed_source") or "")
+                _seed_text = str(ea.get("social_seed_text") or "")
+                if _seed_src and _seed_text:
+                    _sk = self._norm_topic_key(_seed_text)
+                    if _sk not in _seen_ctx:
+                        _seen_ctx.add(_sk)
+                        if _seed_src == "topic":
+                            _ctx_lines.append(
+                                "想起一句对方早先说过、还没聊完的话（是对方说的，"
+                                f"不是你的经历）：{_seed_text}")
+                        elif _seed_src == "activity":
+                            # M2.3：活动是真实材料，但"整理/读到的联想"是内部
+                            # 处理过程——如实标注，禁止包装成现实生活经历。
+                            _ctx_lines.append(
+                                "你先前读到的一个材料里提到（是处理材料时想到"
+                                f"的，不是你亲身经历、也不是对方说的）：{_seed_text}")
+                        else:
+                            _ctx_lines.append(
+                                "你一直惦记的话题（只代表关注，不代表你最近"
+                                f"做过或发现了什么）：{_seed_text}")
+                if _ctx_lines:
+                    ctx = ctx + "\n\n【可以自然接上的旧话题/兴趣（上下文，不是台词）】\n" \
+                        + "\n".join(f"- {x}" for x in _ctx_lines)
+            except Exception:                        # noqa: BLE001
+                pass
         # P5.14 S2：立场读数快照（本次材料组织与沉默先验的输入留痕）。
         # 防御：宿主缺 _stance_readout（测试桩/轻量宿主）时静默跳过，
         # 不破坏 build_proactive_user 的既有调用契约。
@@ -2738,18 +4426,19 @@ class ContinuousCognition:
                 }
         except Exception:                        # noqa: BLE001
             pass
-        return redact_internal_state_names(
+        return self.epistemic_annotate(redact_internal_state_names(
             f"{ctx}\n\n"
             f"【这次说话的场景】{_scene}——{_tone}\n\n"
-            f"【这次想开口的缘由】{goal}。"
-            "这只是驱力的描述，不是必须执行的脚本。\n\n"
+            f"【这次想开口的缘由】内部选材方向：{goal}。"
+            "这一行只是内部导航，不是台词：把它化成你自己的话，"
+            "别照抄、别解释它。\n\n"
             "先理解上面的信息：谁说了什么、谁做了什么，哪些是真实记录、"
             "哪些只是联想或旧背景；再像跟熟悉的人相处那样，自然决定"
             "此刻要不要说、说什么、怎么说。说出口的内容要让**看不到你"
             "屏幕的人**对得上：名词、引句、外文片段，要么带一句对方猜得"
             "着的来由或大意，要么就把「没点开/没看懂」本身当话头——单独甩"
             "一个对方无从理解的残句，等于没说。没有值得说的就只回复"
-            "NO_SPEAK（别的不写），沉默是合法的回答。")
+            "NO_SPEAK（别的不写），沉默是合法的回答。"))
 
     def _debug_graph_for(self, ci) -> dict:
         """调试视图（2026-10-19）：这条话**所用的图谱**=basis + 全部热节点。
@@ -2876,6 +4565,41 @@ class ContinuousCognition:
 
         out, seen = [], []
 
+        # ⓪ 日期场合事实（生日等，2026-11-30 实锤）：配置有 12-10，但节点
+        # 只有 occasion，derive 不认 blessing_occasion → 用户问"生日"时模型
+        # 只看到"用户生日"四个字，答"不知道"。这是**用户的客观事实**
+        # （subject=user），不是 Haru 的经历/知识。放在 ① capability 之前：
+        # 问生日时 limit=8 会被无关 capability 占满，相关事实必须优先占位。
+        try:
+            with self.kg._lock:
+                _occasions = [n for n in self.kg.nodes.values()
+                              if str((n.extra_attrs or {}).get("type") or "")
+                              == "blessing_occasion"]
+            for n in _occasions:
+                ea = n.extra_attrs or {}
+                _occ = str(ea.get("occasion") or n.id)
+                _hay = " ".join([str(n.id), _occ,
+                                 str(ea.get("date") or ""),
+                                 str(ea.get("date_text") or "")])
+                if _rel(_hay) < 0.2:
+                    continue
+                _date = str(ea.get("date") or "")
+                _dtxt = str(ea.get("date_text") or "")
+                if not _date:
+                    out.append({"text": "用户%s的日期没有记录（配置未填）" % _occ,
+                                "subject": "user", "category": "user_fact",
+                                "status": "unknown", "source": "user_config",
+                                "time": "", "phase": ""})
+                else:
+                    out.append({"text": "用户的%s是 %s（%s，用户配置登记的客观事实）" % (
+                        _occ, _dtxt or _date, _date),
+                        "subject": "user", "category": "user_fact",
+                        "status": "known_true", "source": "user_config",
+                        "time": "", "phase": ""})
+                seen.append("".join(out[-1]["text"].split()))
+        except Exception:                             # noqa: BLE001
+            pass
+
         def push(text, subject, category, status, source, time="", phase=""):
             key = "".join(str(text).split())
             if not text or key in seen or len(out) >= limit:
@@ -2999,6 +4723,8 @@ class ContinuousCognition:
                 ty = str(ea.get("type") or "")
                 if ty == "capability":
                     continue                          # ① 已处理
+                if ty == "blessing_occasion":
+                    continue                          # ⓪ 已按 subject=user 渲染
                 txt = str(ea.get("text") or ea.get("content") or n.id)
                 if ty == "hypothesis":
                     push("待验证联想：%s" % txt, "self", "hypothesis",
@@ -3022,6 +4748,58 @@ class ContinuousCognition:
                  "self", "experience", "unknown", "action_ledger")
 
         return out
+
+    def _audit_user_truth_rescue(self, au: dict, text: str) -> dict:
+        """审计二次校正（2026-12-02 社交通道实锤）：审计裁判只看 E 编号
+        清单，而清单只收最近 4 条用户话——"你之前说在克拉玛依上学"这类
+        延续旧话题的社交表达，出处在几小时前的对话里，裁判看不到就判
+        factual/grounded=false → 整句被 veto。用户真实说过的话有独立真源
+        _user_truth_lines()（3 天窗），这里按字面重叠做一次校正：
+          · 只救"转述用户说过的话"这类 claim（句子含第二人称指称）；
+          · 必须在用户真源里找到连续片段（≥4 字），不靠模糊主题匹配；
+          · 只把 grounded 从 false 改 true 并标 source=user_truth，不改
+            kind、不改其他 claim；真正的编造仍被 veto。
+        审计关闭 / 无 claims / 宿主缺真源时原样返回。"""
+        if not isinstance(au, dict) or not au.get("claims"):
+            return au
+        _truth_fn = getattr(self, "_user_truth_lines", None)
+        if not callable(_truth_fn):
+            return au
+        try:
+            lines = _truth_fn() or []
+        except Exception:                            # noqa: BLE001
+            return au
+        if not lines:
+            return au
+        _hay = " ".join(str(x) for x in lines)
+        _rescued = False
+        for c in au["claims"]:
+            if not isinstance(c, dict):
+                continue
+            if str(c.get("kind") or "") != "factual" or c.get("grounded"):
+                continue
+            s = str(c.get("s") or "").strip()
+            # 只救明确指向"用户说过"的转述句，不救"我做过X"类自述
+            if not any(k in s for k in ("你说", "你之前", "你刚", "你提", "你说过")):
+                continue
+            # 去掉指称外壳后取连续片段，逐段在用户真源里找字面出处
+            _core = s
+            for _w in ("你说过", "你之前说", "你刚才说", "你提过", "你说",
+                       "你之前", "你刚", "你提"):
+                _core = _core.replace(_w, "")
+            _core = _core.strip("，。、 ？?：:”“\"")
+            if len(_core) < 4:
+                continue
+            _grams = [_core[i:i + 4] for i in range(0, max(1, len(_core) - 3))]
+            _hit = any(g and g in _hay for g in _grams)
+            if _hit:
+                c["grounded"] = True
+                c["source"] = "user_truth"
+                _rescued = True
+        if _rescued:
+            au["verdict"] = "pass"
+            au["user_truth_rescued"] = True
+        return au
 
     def _user_truth_lines(self, lookback_s: float = None) -> list:
         """用户真实说过的原话（近 lookback 窗）。主动话语与系统占位不算。"""
@@ -3077,6 +4855,79 @@ class ContinuousCognition:
                 return (flag, s)
         return None
 
+    def epistemic_annotate(self, text: str) -> str:
+        """POC3-13→D 认识论标注+风格旁路（正式部署版，默认全开）。
+        epistemic_inject_enabled：把标注块附到材料尾部（生成可见，POC3-9 实证 0/14 序位补全）；
+        haru_style_voice_enabled：叠加修订版 D 声音段（POC4 人工盲评 B 方向，叠加式不替换旧条款）；
+        epistemic_shadow_enabled：影子账本（logs/shadow/epistemic.jsonl，只存哈希引用）。
+        任何异常=原样返回：增强件永不阻塞表达（fail-open）。
+        副作用登记：self._epi_last = {sha, allow_q, variant} 供生成后尾问句修复使用（回合制串行）。"""
+        try:
+            inject = bool(self.cfg.get("epistemic_inject_enabled", True))
+            shadow = bool(self.cfg.get("epistemic_shadow_enabled", True))
+            voice = bool(self.cfg.get("haru_style_voice_enabled", True)) and inject
+            variant = "D" if voice else "A"
+            if (not inject and not shadow) or not text:
+                return text
+            _t0 = time.perf_counter()
+            res = _ea_annotate(text)
+            dur = round((time.perf_counter() - _t0) * 1000, 2)
+            allow_q = _ea_parse_ask(text)
+            self._epi_last = {"sha": hashlib.sha256(text.encode("utf-8")).hexdigest()[:12],
+                              "allow_q": allow_q, "variant": variant}
+            if shadow:
+                self._epistemic_shadow_write(res, dur, inject, text, variant)
+            if inject:
+                parts = [text + "\n\n" + res["block"]]
+                if voice:
+                    parts.append(_EA_VOICE_D)
+                return "\n\n".join(parts)
+            return text
+        except Exception:                        # noqa: BLE001
+            logger.debug("[CC] 认识论标注旁路异常（原样返回）", exc_info=True)
+            return text
+
+    def epistemic_repair_output(self, out: str) -> str:
+        """POC3-13/D 输出尾问句行为修复：express/禁问场景剥离高置信索取尾；
+        向世界好奇、反问、任务澄清一律保留；不确定→原样+日志。"""
+        try:
+            if not out or not bool(self.cfg.get("haru_style_tail_repair_enabled", True)):
+                return out
+            last = getattr(self, "_epi_last", None) or {}
+            allow = bool(last.get("allow_q", True))
+            fixed, info = _ea_repair_tail(out, allow_question=allow,
+                                          mode="proactive" if last.get("variant") == "D" else "passive")
+            if info.get("action") == "stripped":
+                logger.info("[CC] 尾部索取句修复(%s): %s", info.get("matched", ""), out[-36:])
+            return fixed
+        except Exception:                        # noqa: BLE001
+            logger.debug("[CC] 尾部修复异常（原样）", exc_info=True)
+            return out
+
+    def _epistemic_shadow_write(self, res, dur_ms, injected, text, variant="A"):
+        """影子账本：logs/shadow/epistemic.jsonl 仅追加；只存哈希引用不复制材料原文。
+        写失败只记 debug——账本故障绝不升级为用户可见故障。"""
+        try:
+            import os as _os
+            import json as _json
+            import hashlib as _hl
+            path = getattr(self, "_epistemic_ledger_path", None) or _os.path.join(
+                _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))),
+                "logs", "shadow", "epistemic.jsonl")
+            _os.makedirs(_os.path.dirname(path), exist_ok=True)
+            row = {"ts": time.strftime("%Y-%m-%d %H:%M:%S"), "parser_ver": "v2-poc313-D", "style_variant": variant,
+                   "dur_ms": dur_ms, "inject": injected,
+                   "mat_sha": _hl.sha256(text.encode("utf-8")).hexdigest()[:12],
+                   "mat_lines": text.count("\n") + 1,
+                   "sections": res["sections"], "known_rel": res["known_rel"],
+                   "unordered": res["unordered"], "relation_summary_n": res["relation_summary_n"],
+                   "user_acts": res["user_acts"], "user_quotes": res["user_quotes"],
+                   "haru_done": res["haru_done"], "planned": res["planned"], "notes": res["notes"]}
+            with open(path, "a", encoding="utf-8") as f:
+                f.write(_json.dumps(row, ensure_ascii=False) + "\n")
+        except Exception:                        # noqa: BLE001
+            logger.debug("[CC] 认识论影子账本写入失败（忽略）", exc_info=True)
+
     def strip_ungrounded_sentences(self, text: str) -> str:
         """被动回合用（回答不静默）：**逐句剔除**无据的经历/归因句，其余原样
         保留。主动路径可以整条弃权，回答不能——用户问了就必须答。
@@ -3130,6 +4981,138 @@ class ContinuousCognition:
         if len(cleaned) < 8:      # 剔完没法成句 → 原样返回（答复优先于完美）
             return text
         return cleaned
+
+    # ── 输出边界哨兵（词表与检测核心已上移模块级 leak_scan/leak_guard_clean，
+    # 2026-11-20 部署前覆盖面审查：被动回复链复用同一检测面）──────────
+    _LEAK_E_REF_RE = _LEAK_E_REF_RE
+    _LEAK_TA_RE = _LEAK_TA_RE
+    _LEAK_MODULES = _LEAK_MODULES
+    _LEAK_DECISION = _LEAK_DECISION
+
+    def _leak_guard(self, text, _led_text=""):
+        """输出边界哨兵（P0-A 末闸，主动链）：全部内容闸之后、定稿之前
+        的最后一道。检测核心=模块级 leak_scan（全检测面含 short/user_dup）；
+        user_rows 就地收集（近 6h 用户话语）。残留内部视角 → 命中类别
+        （调用方弃权留痕），干净 → None。"""
+        _rows = []
+        if self.chat_log:
+            try:
+                import datetime as _dt
+                _cut = time.time() - 6 * 3600
+                for _e in self.chat_log.recent(n=60):
+                    if _e.get("proactive"):
+                        continue
+                    _ui = str(_e.get("user_input") or "").strip()
+                    if len(_ui) < 8 or _ui.startswith("(主动)"):
+                        continue
+                    try:
+                        if _dt.datetime.fromisoformat(
+                                str(_e.get("time") or "")).timestamp() < _cut:
+                            continue
+                    except Exception:                # noqa: BLE001
+                        pass
+                    _rows.append(_ui)
+            except Exception:                        # noqa: BLE001
+                pass
+        return leak_scan(text, _led_text, _rows, is_proactive=True)
+
+    def note_topic_suppression(self, text: str = ""):
+        """用户否定反馈（"别再说了/不要一直重复"）→ 定向话题抑制账。
+
+        P0-B 修复（2026-11-20，11-19 实锤链：用户 11:42 叫停后
+        13:08-14:26 Nginx 仍被提 4 次）：此前 mark_termination 只有
+        全局 600s 一刀切，且 express 路径从不读锁——叫停等于没发生。
+        现在把"她近窗（topic_suppress_lookback_s，默认 4h）反复念叨
+        的话题"（同 basis 被表达 ≥2 次的实体）记入定向账：_express
+        入口命中即沉默，**真新进展自动解锁**（_topic_fresh_progress）
+        ——用户要的是别复读旧话，不是永久禁言。
+        进程内存账（重启即清：重启=人工介入时刻，不为此新增持久化面）。"""
+        now = time.time()
+        cut = now - float((getattr(self, "config", None) or {}).get(
+            "topic_suppress_lookback_s", 4 * 3600))
+        freq = {}
+        with self.kg._lock:
+            for n in self.kg.nodes.values():
+                ea = n.extra_attrs or {}
+                if str(ea.get("type") or "") != "communication_intention":
+                    continue
+                if str(ea.get("status") or "") != "expressed":
+                    continue
+                if float(ea.get("expressed_at_ts") or 0) < cut:
+                    continue
+                for b in (ea.get("basis") or []):
+                    try:
+                        b = str(b)
+                    except Exception:                # noqa: BLE001
+                        continue
+                    freq[b] = freq.get(b, 0) + 1
+        hits = [b for b, c in freq.items() if c >= 2 and not str(b).startswith(
+            ("话语_", "回答记录"))]
+        if not hits:
+            return 0
+        sup = getattr(self, "_topic_suppressions", None)
+        if not isinstance(sup, dict):
+            sup = self._topic_suppressions = {}
+        _lk = getattr(self, "_topic_sup_lock", None)
+        if _lk is None:
+            _lk = self._topic_sup_lock = threading.Lock()
+        with _lk:   # Flask 线程（app 接线）与脉冲线程（hit 检查）并发安全
+            for b in hits:
+                sup[b] = {"ts": now, "src": str(text or "")[:60]}
+        logger.info(
+            "[CC] 用户叫停话题 → 定向抑制 %d 个近窗重复实体: %s",
+            len(hits), "、".join(hits[:6]))
+        return len(hits)
+
+    def _topic_suppression_hit(self, ci):
+        """主动表达候选命中用户定向抑制账 → 返回命中实体列表（调用方
+        这一拍沉默）；真新进展 → 本次放行并返回 None。
+        解锁语义（2026-11-20 部署前边界审查修正）：**滑动时间戳而非
+        清账**——放行后把抑制 ts 顺延到此刻。否则解锁清账后，同候选
+        的旧内容下次激活即完全无抑制（"解锁一次=永久解禁"误解锁）。
+        滑动后：新料的这次表达照常走（本次检查时已放行）；此后旧内容
+        无新料再激活 → 重新命中（ts=解锁时刻）→ 沉默。"""
+        sup = getattr(self, "_topic_suppressions", None)
+        if not isinstance(sup, dict) or not sup:
+            return None
+        _lk = getattr(self, "_topic_sup_lock", None)
+        if _lk is None:
+            _lk = self._topic_sup_lock = threading.Lock()
+        with _lk:
+            ea = ci.extra_attrs or {}
+            basis = [str(b) for b in (ea.get("basis") or [])]
+            hit = [b for b in basis if b in sup]
+            if not hit:
+                return None
+            if self._topic_fresh_progress(ci, max(
+                    float(sup[b].get("ts") or 0) for b in hit)):
+                _now = time.time()
+                for b in hit:
+                    sup[b] = {"ts": _now, "src": "unlock_fresh_progress"}
+                logger.info(
+                    "[CC] 被抑制话题出现真新进展 → 本次放行+抑制顺延: %s",
+                    hit)
+                return None
+            return hit
+
+    def _topic_fresh_progress(self, ci, since_ts: float) -> bool:
+        """抑制生效后是否出现"真新进展"（可重新讨论的正当理由）：
+        ① viewpoint_ts 晚于抑制时刻（观点发展/发酵 reopen 语义——
+           TF tick 真发展会重设 viewpoint_ts，② 条件由此自然覆盖）；
+        ② basis 含从未分享的材料节点（M1 语义：消化新产物/新体验衍生）。
+        任一成立即解锁。"""
+        ea = ci.extra_attrs or {}
+        vts = float(ea.get("viewpoint_ts") or 0)
+        if 0 < vts <= time.time() and vts > since_ts:
+            return True
+        for b in (ea.get("basis") or []):
+            if str(b).startswith(("话语_", "回答记录")):
+                continue
+            n = self.kg.nodes.get(str(b))
+            if n is not None and not (n.extra_attrs or {}).get(
+                    "last_shared_ts"):
+                return True
+        return False
 
     def _register_veto_fp(self, fp):
         """P5.11 P-b：记录"这份材料的生成结果是弃权"（回声/残句/沉默）。
@@ -3187,6 +5170,38 @@ class ContinuousCognition:
                 logger.info("[LLMBudget] 主动表达语言预算不足，降级为不表达（CI 保持）")
                 return False
             self.llm_budget.register("language", tokens=200)
+        # ── 用户定向话题抑制（2026-11-20 P0-B，_express 唯一入口）────
+        # v2 胜出候选命中用户叫停账且无真新进展 → 这一拍沉默：不烧 LLM、
+        # 不废弃 CI（用户要的是安静，不是她删念头）、念头保留待真新进展。
+        # 每拍 0 成本复查（账是内存 dict），沉默本身不算表达冷却窗口。
+        if bool((getattr(self, "cfg", None) or {}).get(
+                "topic_suppression_enabled", True)):
+            _sup = self._topic_suppression_hit(ci)
+            if _sup:
+                self._last_express_ts = time.time()
+                _ea0 = ci.extra_attrs or {}
+                _sn = int(_ea0.get("topic_suppress_hits") or 0) + 1
+                try:
+                    ci.extra_attrs["topic_suppress_hits"] = _sn
+                    ci.extra_attrs["last_change_ts"] = time.time()
+                except Exception:                    # noqa: BLE001
+                    pass
+                try:
+                    import fas_log as _fl_s
+                    _fl_s.get_logger(_fl_s.COGNITION).info(
+                        "express_gate", f"{ci.id} topic_suppressed",
+                        ci=ci.id, outcome="topic_suppressed",
+                        hit=str(_sup)[:120], n=_sn)
+                except Exception:                    # noqa: BLE001
+                    pass
+                if _sn <= 1:
+                    logger.info(
+                        "[CC] 用户叫停话题 → 这一拍沉默（真新进展解锁）: "
+                        "%s | 命中 %s", ci.id, _sup[:4])
+                else:
+                    logger.debug(
+                        "[CC] 用户叫停话题持续沉默(%d): %s", _sn, ci.id)
+                return False
         # 模板文本经语言注入面取（CognitiveLanguageAccess.system_prompt，
         # 2026-10 两仓拆分：认知模块不再直接 import 陪伴侧 prompt_templates；
         # system_prompt 缺席=遗留环境，回退旧直连，逐字等价）。
@@ -3251,6 +5266,13 @@ class ContinuousCognition:
                     emo=str(_ecued[0])[:24], n=len(_ecued[2]))
             except Exception:                        # noqa: BLE001
                 pass
+            # P2-②③ 写侧：消费 M2 结果时累计 self_defining_hits 与
+            # rif_hits（recall 本体只读不变；写在此处=只有真正进入
+            # 表达窗的日子才计数）
+            try:
+                _mark_emotion_recall(self.kg, _ecued[2], self.cfg)
+            except Exception:                        # noqa: BLE001
+                pass
         ctx = render_cognitive_state(self.kg, ci=ci,
                                      istate=getattr(self, "internal_state",
                                                     None),
@@ -3271,6 +5293,56 @@ class ContinuousCognition:
             from prompt_templates import build_prompt
             system = build_prompt("proactive_express")
         user = self.build_proactive_user(ci, ctx, _raw)
+        # ── P5.22 L2：引用式生成契约（citation_ledger）──────────
+        # 把本轮可引用证据编成封闭 id 清单附到材料尾部；生成侧事实句
+        # 以 [En] 标出处，出口按 id_map 校验（不存在的 id=编造出处，
+        # 句剔除；无标记的第一人称叙述句照发但落 claim 账=ungrounded）。
+        # 开关 citation_ledger_enabled 默认关——服从度隔离实验达标后开。
+        _led_map = {}
+        _led_text = ""
+        if bool(self.cfg.get("citation_ledger_enabled", False)):
+            try:
+                from citation_ledger import collect_items, build_ledger
+                _led_items = collect_items(
+                    self.kg, self._life_events(),
+                    (self.chat_log.recent(n=4) if self.chat_log else None))
+                _led_text, _led_map = build_ledger(_led_items)
+                if _led_text:
+                    user = user + "\n\n" + _led_text
+                    # 发酵念头的推论纪律（2026-11-12）：digestion 产出的
+                    # 念头 epistemic=inference——基于材料的推论/观点必须
+                    # 以"我感觉/我推测/可能"框定，不得陈述为已证实事实
+                    # （审查层按此判定：推论句无据 → 逼成 inner 观点）。
+                    if str((ci.extra_attrs or {}).get("epistemic")
+                           or "") == "inference":
+                        user += ("\n\n（注意：这个念头来自你对材料的推论，"
+                                 "不是原文直接陈述——涉及推论的句子请用"
+                                 "'我推测/我感觉/可能'框定，只把材料里"
+                                 "明确写着的当作事实。）")
+                    # 账本使用纪律（2026-11-20 P0-A 泄露修复）：E 编号与
+                    # 账本条目是给她的内部核对材料，不是说话素材——12:17
+                    # "E3 显示 ta Steam 上线了"实锤模型把账本行原文当正
+                    # 文复述（此前 prompt 只给账本、从没说"不许念出来"，
+                    # 审计层还判"有据"放行）。纪律注入与出口哨兵
+                    # （_leak_guard）双保险：prompt 降概率，出口兜底。
+                    user += ("\n\n（上面列出的账本条目仅供你内部核对出处，"
+                             "绝不许进入你要说的话：不要提'E几'，不要复述"
+                             "条目原文，不要用'ta'指代对方，不要提任何内部"
+                             "机制或模块，也不要向对方解释你说话的时机考虑"
+                             "——比如'可能不太合时宜'。）")
+            except Exception:                        # noqa: BLE001
+                _led_map = {}
+                _led_text = ""
+        # ── P5.21 I5：prompt 逐字捕获前移到构建完成处 ──────────
+        # 原位置在 veto/退避检查之后——凡在这些分支早退的拍（16:59:02
+        # 那类）prompt 永无记录，形成观测盲区（"旧笔记"道具无法溯源
+        # 即此缺口）。构建完成即捕获：弃权/退避/NO_SPEAK 的 prompt
+        # 同样留档，审计不再有生成侧盲区。失败容忍不变。
+        try:
+            from nlp_processor import _capture_prompt as _cap
+            _cap("proactive", system, user)
+        except Exception:                            # noqa: BLE001
+            pass
         # ── P5.11 P-b：认知材料模糊指纹（pre-LLM 去重）──
         # 仅当上一份相同材料的结果是弃权（回声/残句/沉默）时才跳过本次
         # LLM；材料实质变化（新节点/新信息/新对话）自然换指纹照常评估。
@@ -3293,13 +5365,7 @@ class ContinuousCognition:
             logger.info("[CC] 主动表达跳过（同材料调用失败退避中 %.0fs）: %s",
                         _pause, ci.id)
             return False
-        # 逐字捕获（2026-10-17）：主动表达也是"她看到了什么"的一部分，
-        # 与被动通道同一 prompt_capture.jsonl。陪伴侧观测件缺位时静默跳过。
-        try:
-            from nlp_processor import _capture_prompt as _cap
-            _cap("proactive", system, user)
-        except Exception:                            # noqa: BLE001
-            pass
+        # （逐字捕获已前移至 prompt 构建处——P5.21 I5，此处不再重复）
         try:
             # 2026-10-11 缺陷修复：human 模板误用 f-string 语法 "{input}" 而声明
             # mustache 格式——单括号不是 mustache 标签，"想法来源"（basis 证据）
@@ -3367,6 +5433,71 @@ class ContinuousCognition:
             logger.warning("[CC] 主动表达废弃（连续残句≥3）: %s | %s",
                            ci.id, text[:60])
             return False
+        # ── 内部动机照抄闸（2026-11-24 13:28 气泡实锤）──────────
+        # prompt 里的"想开口的缘由"是内部导航，不是台词。模型把它逐字
+        # 念出来 = 思考泄露（"我碰上了点东西，想分享给他"）。命中后先
+        # 去掉导航块重试一次（多数能正常说话）；重试仍照抄→整条弃权，
+        # 累计三次判不可表达，避免同一份材料每拍白烧 LLM。
+        _motive_phrases = motive_texts(
+            ci, getattr(self, "_GOAL_NAT", None),
+            getattr(self, "_GOAL_NAT_FALLBACK", ""))
+        _mhit = motive_leak_hit(text, _motive_phrases)
+        if _mhit:
+            logger.info("[CC] 主动表达命中动机照抄，去掉导航块重试: %s | %s",
+                        ci.id, text[:48])
+            try:
+                import fas_log as _fl_retry
+                with _fl_retry.llm_purpose("proactive_expression_retry"):
+                    _resp_retry = (prompt | self.nlp.chat_llm).invoke(
+                        {"input": strip_motive_block(user)})
+                text = (_resp_retry.content
+                        if hasattr(_resp_retry, "content")
+                        else str(_resp_retry)).strip()
+                _fr = ""
+                _rmd_retry = getattr(_resp_retry, "response_metadata", None)
+                if isinstance(_rmd_retry, dict):
+                    _fr = str(_rmd_retry.get("finish_reason") or "")
+            except Exception as _retry_err:      # noqa: BLE001
+                self._register_fail_fp(_fp)
+                logger.warning("[CC] 动机照抄重试调用失败（材料退避中）: %s | %s",
+                               ci.id, str(_retry_err)[:120])
+                return False
+            if not text:
+                self._register_fail_fp(_fp)
+                logger.warning("[CC] 动机照抄重试空返回（材料退避中）: %s", ci.id)
+                return False
+            if _fr == "length" or _is_unclosed_truncation(text):
+                self._register_veto_fp(_fp)
+                logger.info("[CC] 主动表达弃权（去导航重试后残句）: %s | %s",
+                            ci.id, text[:48])
+                return False
+            _mhit = motive_leak_hit(text, _motive_phrases)
+        if _mhit:
+            _ea_m = ci.extra_attrs
+            _mn = int(_ea_m.get("motive_leak_hits") or 0) + 1
+            _ea_m["motive_leak_hits"] = _mn
+            _ea_m["last_change_ts"] = time.time()
+            self._register_veto_fp(_fp)
+            if _mn >= 3:
+                with self.kg._lock:
+                    _ea_m["status"] = ST_DISCARDED
+                    _ea_m["motive_leak_flag"] = "repeated_motive_echo"
+                    self._evo.note_node_updated(ci.id,
+                                                {"status": ST_DISCARDED})
+                logger.warning("[CC] 主动表达废弃（动机照抄≥3）: %s | %s",
+                               ci.id, text[:48])
+            else:
+                logger.info("[CC] 主动表达弃权（内部动机照抄第%d次）: %s | %s",
+                            _mn, ci.id, text[:48])
+            try:
+                import fas_log as _fl_guard
+                _fl_guard.get_logger(_fl_guard.COGNITION).info(
+                    "express_gate", f"{ci.id} motive_leak",
+                    ci=ci.id, outcome="motive_leak",
+                    phrase=str(_mhit)[:60])
+            except Exception:                    # noqa: BLE001
+                pass
+            return False
         # 硬闸（2026-10-17 建档，2026-10-19 升级）：LLM 逐字复述她说过的
         # 话 → 按沉默处理。两处旧缺口：①只比全文相等——开头两句整句复用、
         # 后文接新话的"半回声"全数漏网（10:04→10:38 实锤）；②材料窗 30min
@@ -3431,6 +5562,47 @@ class ContinuousCognition:
             except Exception:                        # noqa: BLE001
                 pass
             return False
+        # ── POC3-13/D：尾问句行为修复（haru_style_tail_repair_enabled，默认开）──
+        # express 场景默认不向用户交回话头（选择问/维持问/索取内容）；
+        # 向世界的好奇问句与反问保留（G4/G5 人工盲评实证）。纯规则零 LLM；
+        # 不可安全修复时原样保留（宁全勿残），只记日志。
+        try:
+            if bool((self.cfg or {}).get("haru_style_tail_repair_enabled", True)) and text:
+                _allow_q = any(w in user for w in ("提问", "想知道", "请教", "想问", "问一句"))
+                text, _rep = _ea_repair_tail(text, allow_question=_allow_q, mode="proactive")
+                if _rep.get("action") == "stripped":
+                    logger.info("[CC] express 尾部交回/索取句修复(%s): %s | %s",
+                                _rep.get("matched", ""), ci.id, text[-40:])
+        except Exception:                        # noqa: BLE001
+            logger.debug("[CC] express 尾部修复异常（原样）", exc_info=True)
+        # ── P5.22 L2 出口校验：引用存在性 + claim 落账 ──────────
+        # 违规（引用了本轮不存在/未分配的 id）→ 剔除该句；剔空→弃权。
+        # 无引用的第一人称叙述句 → 正常发出，但落 claims 账
+        # （L3：她的历史发言回流时自带"当时未引证"状态）。
+        _claims_log = []
+        if bool(self.cfg.get("citation_ledger_enabled", False)) and _led_map:
+            try:
+                from citation_ledger import parse_citations, format_claims_for_log
+                _cclean, _cclaims, _cbad = parse_citations(text, _led_map)
+                if _cbad:
+                    logger.warning(
+                        "[CC] 编造引用 → %s: %s | %s",
+                        "整条弃权" if len(_cclean.strip()) < 8 else "剔除",
+                        ci.id, " || ".join(_cbad))
+                    if len(_cclean.strip()) < 8:
+                        self._register_veto_fp(_fp)
+                        return False
+                    text = _cclean
+                _claims_log = format_claims_for_log(_cclaims, _led_map)
+                # 引用记号不外显（2026-11-12 用户实锤"[E1][E2]/[E8] 念给
+                # 用户"）：parse_citations 的 clean 版即剥记号文本——此前
+                # 只在编造场景回写，合法引用路径 text 原样带记号外显。
+                # 出处可追溯性在 claims 账（source=E\d），不在聊天文本。
+                if (_cclean and len(_cclean.strip()) >= 8
+                        and _cclean != text):
+                    text = _cclean
+            except Exception:                        # noqa: BLE001
+                pass
         # ── 感知声明硬校验（2026-10-26 幻觉 + 2026-10-29 模态分家实修）──
         # 生成文本声称目击/听到，按**每个被声称的模态各自**去要证据：
         # 听觉声明（"那声音/听起来"）必须有耳闻记录，不能拿屏幕视觉充数。
@@ -3587,9 +5759,117 @@ class ContinuousCognition:
                             self._register_veto_fp(_fp)
                             return False
                         text = _eclean
+                elif _ekinds:
+                    # P5.21 I4：有证据放行也落一行（否则放行比例不可观测）
+                    try:
+                        import fas_log as _fl4
+                        _fl4.get_logger(_fl4.COGNITION).info(
+                            "reply_gate", "env_grounding_pass",
+                            kinds=",".join(sorted(_ekinds)))
+                    except Exception:                # noqa: BLE001
+                        pass
             except Exception as _ee:                 # noqa: BLE001
                 logger.debug("[CC] ENV 闸跳过: %r", _ee)
 
+        # ── P5.36 语义审查（expression_audit）──────────────────────────
+        # 位于全部文本修改闸（归属核验/ENV 剥离）**之后**：审查对象=最终
+        # 发送文本，claims 账与实际投递内容版本严格一致（集成审计修复：
+        # 旧位置在归属/ENV 闸之前，闸后 text 被剥离时 claims 与发送文本
+        # 错配）。任一 factual 断言无出处 → 整条弃权（told 已盖：无据草稿
+        # 不重试是正确语义）；纯想象/偏好/情绪不入账不拦。
+        # fail-open：裁判失败=退回正则账。开关默认关。
+        if (bool(self.cfg.get("expression_audit_enabled", False))
+                and text and not _led_text):
+            # 观测四态之三（2026-11-11 收尾）：ledger 空=六类审查缺席、
+            # 退回正则账（fail-open 设计的已知边界）——缺席率可观测，
+            # 持续走高说明 life_events/对话证据链在枯竭。
+            try:
+                import fas_log as _fl_e
+                _fl_e.get_logger(_fl_e.COGNITION).info(
+                    "express_gate", f"{ci.id} audit_skipped",
+                    ci=ci.id, outcome="skipped_empty_ledger")
+            except Exception:                    # noqa: BLE001
+                pass
+        if (bool(self.cfg.get("expression_audit_enabled", False))
+                and _led_text and text):
+            try:
+                from expression_audit import audit_expression, claims_for_log
+                _au = audit_expression(getattr(self.nlp, "chat_llm", None),
+                                       _led_text, text)
+            except Exception as _ae:                 # noqa: BLE001
+                _au = None
+                # 观测四态之一（2026-11-11 收尾）：裁判异常降级=退回正则
+                # 账，必须可观测而非静默（审计缺席率是边界健康信号）。
+                try:
+                    import fas_log as _fl_d
+                    _fl_d.get_logger(_fl_d.COGNITION).warning(
+                        "express_gate", f"{ci.id} audit_degraded",
+                        ci=ci.id, outcome="degraded_exception",
+                        err=str(_ae)[:120])
+                except Exception:                # noqa: BLE001
+                    pass
+            # 用户话语出处校正（2026-12-02）：审计 E 清单只收最近 4 条用户
+            # 话，几小时前的真实对话不在其中——延续旧话题的社交表达会被
+            # 误判无据。用 3 天窗的用户真源做一次字面校正，只救明确的
+            # "你说过X"转述，编造仍 veto。
+            if _au is not None:
+                try:
+                    _rescue = getattr(self, "_audit_user_truth_rescue", None)
+                    if callable(_rescue):
+                        _au = _rescue(_au, text)
+                except Exception:                    # noqa: BLE001
+                    pass
+            if _au is not None:
+                _claims_log = claims_for_log(_au) or None
+                # 观测四态之二（正常执行）：verdict+claims 构成，供
+                # 审计缺席率/类别分布统计（六类语义地图的运行证据）。
+                try:
+                    import fas_log as _fl_n
+                    _kinds = ",".join(sorted({str(_c.get("kind") or "?")
+                                              for _c in (_au.get("claims")
+                                                         or [])}))
+                    _fl_n.get_logger(_fl_n.COGNITION).info(
+                        "express_gate", f"{ci.id} audit_ran",
+                        ci=ci.id, outcome="audit_ran",
+                        verdict=str(_au.get("verdict")), kinds=_kinds,
+                        n_claims=len(_au.get("claims") or []))
+                except Exception:                # noqa: BLE001
+                    pass
+                if _au.get("verdict") == "veto":
+                    self._register_veto_fp(_fp)      # 同材料近窗不重烧
+                    logger.warning(
+                        "[CC] 主动表达弃权（语义审查：无出处事实断言）: %s | %s",
+                        ci.id, text[:48])
+                    try:
+                        import fas_log
+                        fas_log.get_logger(fas_log.COGNITION).info(
+                            "express_gate", f"{ci.id} audit_veto",
+                            ci=ci.id, outcome="audit_veto",
+                            claims=str(_au.get("claims"))[:220])
+                    except Exception:                # noqa: BLE001
+                        pass
+                    return False
+        # ── 输出边界哨兵 _leak_guard（2026-11-20 P0-A 末闸）──────────
+        # 位置语义：全部内容闸之后、定稿之前——此时 text 已过引用剥离/
+        # 归属核验/ENV 剥离/语义审查，残留的任何内部视角都是全部防线
+        # 穿透后的漏网，只能整条弃权（不修文：修补泄露句=替模型圆谎，
+        # 丢弃让下拍重新组织）。登记弃权指纹防同材料近窗重烧。
+        if text and bool(self.cfg.get("leak_guard_enabled", True)):
+            _lg = self._leak_guard(text, _led_text)
+            if _lg:
+                self._register_veto_fp(_fp)
+                logger.warning(
+                    "[CC] 输出边界哨兵命中（%s）→ 弃权: %s | %s",
+                    _lg, ci.id, text[:60])
+                try:
+                    import fas_log
+                    fas_log.get_logger(fas_log.COGNITION).info(
+                        "express_gate", f"{ci.id} leak_guard",
+                        ci=ci.id, outcome="leak_guard", kind=_lg,
+                        text=text[:80])
+                except Exception:                    # noqa: BLE001
+                    pass
+                return False
         now = time.time()
         # 定稿成功 → 清掉这份材料的失败退避记录（不留陈旧抑制）
         try:
@@ -3616,15 +5896,17 @@ class ContinuousCognition:
         # _stamp_shared 已移至 note_delivery 送达回执处（2026-10-24 实锤：
         # 生成即盖戳 + 投递失败 → 材料被标"已讲过"，重试/新 CI 永远被判
         # duplicate_recent，那句话永远送不出去也不许再说）。
-        if self.chat_log:
-            try:
-                self.chat_log.record(user_input="(主动)", system_response=text,
-                                     proactive=True)
-            except Exception as e:
-                logger.warning(f"[CC] 对话记忆写入失败: {e}")
+        # chat_log 写入后移到投递之后（2026-12-10 诚实记账）：QQ 镜像明确
+        # 未送达的话不该以"主动发言"身份进材料账——用户没收到就是没说过。
         if getattr(self, "_save_fn", None):
             try: self._save_fn()
             except Exception as e: logger.warning(f"[CC] 落盘失败: {e}")
+        if len(self._queue) == self._queue.maxlen:
+            self._queue_dropped += 1        # deque append 将淘汰最旧一条
+            if self._queue_dropped % 20 == 1:
+                logger.warning("[CC] 主动消息队列溢出淘汰（前端未取走），"
+                               "累计 %d 条——消息本体仍完整保留在图/对话"
+                               "记录中，仅推送队列有界", self._queue_dropped)
         self._queue.append({
             "ci_id": ci.id, "text": text,
             "basis": (ea.get("basis") or [])[:5],   # None 值键：get 的默认
@@ -3649,10 +5931,21 @@ class ContinuousCognition:
                 })
         except Exception:
             pass
+        # 【2026-11-11 撤销】此前的"分享饱"（basis 激活×0.5）已按独立
+        # 审查 C-1 结论移除：表达后重复控制本就由三层既有机制负责
+        # （_stamp_shared 盖戳 cc:1654 / _has_new_evidence 查新料
+        # cc:1711 / _is_duplicate_recent 近窗去重 cc:2091），第四层
+        # 激活衰减与它们叠加，且会无差别砍到 basis 里的"用户"/"Self"
+        # 身份枢纽（semantic/self 空间）——说得越多枢纽越冷，社交意图
+        # 越难形成（"越说越沉默"恶性循环，违反 _IDENTITY_HUBS 枢纽
+        # 纪律）。防复读职责归还既有三层，本处不再做任何激活改写。
         logger.info(f"[CC] 主动表达: {ci.id} → {text[:60]}")
         # 外部表达通道（如 Charon 桌面气泡）：产出即投递。放在网页 _queue
         # 之后、行动层之前——三个出口各走各的，任一故障不影响其它留痕。
         _dbg = self._debug_graph_for(ci)      # 调试：这条话所用的图谱
+        # 诚实记账（2026-12-10）：收集各外部通道的真实回执，供 note_delivery
+        # 结算时区分"主通道送达"与"QQ 镜像也送到"。通道故障仍不影响表达留痕。
+        _mirror_results = {}
         for ch in self.channels:
             try:
                 from fas.contracts import Utterance
@@ -3660,11 +5953,27 @@ class ContinuousCognition:
                          "scene": ea.get("scene")}
                 if _dbg:
                     _refs["graph"] = _dbg
-                ch.deliver(Utterance(text=text, origin="proactive",
-                                     refs=_refs))
+                _ch_ok = ch.deliver(Utterance(text=text, origin="proactive",
+                                              refs=_refs))
+                if getattr(ch, "id", "") == "qq-proactive-mirror":
+                    _lr = getattr(ch, "last_result", None) or {}
+                    _mirror_results["qq"] = {
+                        "ok": bool(_ch_ok),
+                        "reason": str(_lr.get("reason") or "")[:80],
+                        "detail": str(_lr.get("detail") or "")[:120],
+                    }
             except Exception as _ce:                 # noqa: BLE001
                 logger.debug(f"[CC] 表达通道 {getattr(ch, 'name', '?')} "
                              f"投递异常（不影响表达留痕）: {_ce}")
+                # 镜像通道自身抛异常=没送到 QQ，同样按未送达记账
+                if getattr(ch, "id", "") == "qq-proactive-mirror":
+                    _mirror_results["qq"] = {
+                        "ok": False, "reason": "mirror_exception",
+                        "detail": str(_ce)[:120],
+                    }
+        if _mirror_results:
+            with self.kg._lock:
+                ea["delivery_mirrors"] = _mirror_results
         # B5/§5：话要有嘴——产出的句子交给行动层作为 communicate 动作执行
         # （过 propose 守卫/调度/结算回执），不绕过通道层直接 say。
         # 网页 _queue 轮询保留：同一次表达的两个出口（屏幕+世界），非双写。
@@ -3672,6 +5981,16 @@ class ContinuousCognition:
             self._propose_communicate(ci, text)
         except Exception as e:
             logger.debug(f"[CC] 主动表达投递异常（不影响表达留痕）: {e}")
+        # QQ 镜像明确失败（或异常）→ 不写 proactive chat_log：QQ 侧没收到
+        # 的话不是"已说过的经历"，进账只会制造已投递假象并污染后续材料。
+        _qq_mirror = (_mirror_results.get("qq") or {})
+        if self.chat_log and not (_qq_mirror and not _qq_mirror.get("ok")):
+            try:
+                self.chat_log.record(user_input="(主动)", system_response=text,
+                                     proactive=True,
+                                     claims=_claims_log or None)
+            except Exception as e:
+                logger.warning(f"[CC] 对话记忆写入失败: {e}")
         return True
 
     # ── 主动投递（B5/§5：CI → communicate 动作 → 通道 → 真实回执）──
@@ -3736,6 +6055,7 @@ class ContinuousCognition:
             return False
         hit = None
         _ring_data = None
+        _g1_payload = None
         with self.kg._lock:
             for n in self.kg.nodes.values():
                 ea = n.extra_attrs or {}
@@ -3743,6 +6063,18 @@ class ContinuousCognition:
                     continue
                 d = ea.get("delivery") or {}
                 if d.get("action_id") == action_id                         and d.get("status") == "pending":
+                    # 诚实记账（2026-12-10）：QQ 镜像明确未送达 → 整条投递
+                    # 不能算 delivered（用户可见的 QQ 侧没收到）。主通道
+                    # 结果保留在 result 里；各通道实况随回执落账与日志。
+                    _mq = (ea.get("delivery_mirrors") or {}).get("qq") or {}
+                    if _mq and not _mq.get("ok"):
+                        success = False
+                        result = dict(result or {})
+                        result["reason"] = (
+                            "qq_mirror_failed:" + str(_mq.get("detail")
+                                                      or _mq.get("reason")
+                                                      or "未送达"))[:120]
+                    d["mirrors"] = dict(ea.get("delivery_mirrors") or {})
                     d["status"] = "delivered" if success else "say_failed"
                     d["settled_at"] = now_str()
                     d["success"] = bool(success)
@@ -3762,6 +6094,9 @@ class ContinuousCognition:
                         # 送达成功才盖"讲过了"戳（2026-10-24：盖戳点从生成
                         # 移到送达——失败投递不得污染材料的新鲜度）
                         self._stamp_shared(n, time.time())
+                        # 有理由重访的旧事：记重访戳，喂下次的间隔/次数闸
+                        if str(ea.get("act_type") or "") == "revisit_interest":
+                            self._mark_revisit(n, time.time())
                         # 命题级落账（2026-10-31 P1）：只给**实际被这句话
                         # 覆盖到**的命题盖 told（CI basis ≠ 表达内容；讲不
                         # 到的不记账）。提醒走 reminds 追加，不篡改 told 历史。
@@ -3823,7 +6158,28 @@ class ContinuousCognition:
                                     logger.debug("[CC] 结果命题落账跳过",
                                                  exc_info=True)
                     ea["delivery"] = d
-                    hit = (n.id, ea.get("expressed_text"), d["status"])
+                    hit = (n.id, ea.get("expressed_text"), d["status"],
+                           dict(ea.get("delivery_mirrors") or {}))
+                    # G1：把事件写入所需材料带出锁外（不在持锁时写图）
+                    _g1_payload = {
+                        "ci_id": n.id,
+                        "lane": str(ea.get("expression_lane") or "cognitive"),
+                        "text": str(ea.get("expressed_text") or ""),
+                        "basis": list(ea.get("basis") or []),
+                        "topic_key": str(ea.get("topic_key")
+                                         or self._norm_topic_key(
+                                             ea.get("expressed_text") or "")),
+                        "cycle_id": ea.get("cycle_id"),
+                        "receipt": {
+                            "action_id": action_id,
+                            "status": d["status"],
+                            "success": bool(success),
+                            "detail": d.get("detail"),
+                            "reason": d.get("reason"),
+                            "settled_at": d.get("settled_at"),
+                            "sent_at": (time.time() if success else None),
+                        },
+                    }
                     break
         if _ring_data is not None and _ring_data.get("text"):
             # 锁外编码入环（嵌入是 CPU 操作，绝不持 kg 锁做）
@@ -3833,11 +6189,18 @@ class ContinuousCognition:
                     "ts": _ring_data["ts"], "vec": _vec,
                     "core": _ring_data["core"], "goal": _ring_data["goal"]})
         if hit:
+            # G1：表达事件一等事实。写入失败绝不阻塞回执，也不改任何决策。
+            try:
+                import expression_feedback as _ef
+                _ef.create_expression_event(self.kg, **_g1_payload)
+            except Exception as _g1e:
+                logger.debug(f"[CC] G1 表达事件写入跳过: {_g1e}")
             import fas_log
             fas_log.get_logger(fas_log.COMMUNICATION).info(
                 "delivery_settled",
                 f"{hit[2]}: {str(hit[1] or '')[:40]}",
-                ci_id=hit[0], action_id=action_id, success=bool(success))
+                ci_id=hit[0], action_id=action_id, success=bool(success),
+                mirrors=hit[3])
         return bool(hit)
 
     def _retry_pending_delivery(self):
@@ -4007,13 +6370,25 @@ class ContinuousCognition:
                 if hasattr(la, "timestamp"):
                     gap = now_ts - la.timestamp()
                 elif isinstance(la, str) and la:
-                    try:
-                        from datetime import datetime as _dt
-                        t = _dt.strptime(
-                            la, "%Y/%m/%d %H:%M:%S").timestamp()
-                        gap = now_ts - t
-                    except ValueError:
-                        gap = half_life
+                    # O6（2026-11-29 性能审计）：冷场评分对同一 last_access
+                    # 字符串反复 strptime（冷夜每 ~7.5s 全图一遍）。按字符串
+                    # 值缓存解析结果——last_access 不变则解析不变，语义等价。
+                    _ts_cache = getattr(self, "_ra_ts_cache", None)
+                    if _ts_cache is None:
+                        _ts_cache = {}
+                        self._ra_ts_cache = _ts_cache
+                    t = _ts_cache.get(la)
+                    if t is None:
+                        try:
+                            from datetime import datetime as _dt
+                            t = _dt.strptime(
+                                la, "%Y/%m/%d %H:%M:%S").timestamp()
+                        except ValueError:
+                            t = None
+                        if len(_ts_cache) > 100000:
+                            _ts_cache.clear()        # 有界（防跨月膨胀）
+                        _ts_cache[la] = t
+                    gap = (now_ts - t) if t is not None else half_life
                 # eligibility 分量（权重是数据表，非硬公式）
                 recency_gap = 1.0 - math.exp(-max(0.0, gap) / half_life)
                 coupling = 0.0
@@ -4051,6 +6426,13 @@ class ContinuousCognition:
                 n.touch()
                 wake.append(nid)
                 self._reactivated_recent[nid] = now_ts
+                # 无界结构上限（2026-11-29 性能审计）：novelty 窗口是短窗，
+                # 超限即淘汰窗口外的旧条目（新颖性判定语义不变）。
+                if len(self._reactivated_recent) > 20000:
+                    cutoff = now_ts - max(3600.0, float(window) * 2.0)
+                    self._reactivated_recent = {
+                        k: v for k, v in self._reactivated_recent.items()
+                        if v > cutoff}
                 detail.append(f"{nid}(score={s:.2f},gap={why['gap_s']}s,"
                               f"tie={why['coupling']})")
             self.engine.mark_active(wake)
@@ -4135,10 +6517,17 @@ class ContinuousCognition:
     # ── 对外接口 ──────────────────────────────────────────
 
     def poll(self) -> list:
-        """前端轮询：取走已表达的主动消息。"""
+        """前端轮询：取走已表达的主动消息。
+
+        self._queue 是 deque(maxlen=200) 有界环（2026-11-30 溢出淘汰改造）。
+        这里必须：① 返回 list（对外契约是 list，deque 与 [] 比较恒 False，
+        会破坏 poll()==[] 类断言）；② 重置时保留 deque(maxlen=200)，否则
+        取走一次后队列退化成普通 list，_express 里的 self._queue.maxlen
+        会 AttributeError，有界淘汰也失效。
+        """
         with self._lock:
-            out, self._queue = self._queue, []
-        return out
+            out, self._queue = self._queue, deque(maxlen=200)
+        return list(out)
 
     def _user_typing_active(self) -> bool:
         """P0-3：用户是否正在输入（provider 由 app 装配指向 qq 通道）。
@@ -4162,17 +6551,10 @@ class ContinuousCognition:
                 return
         except Exception:
             pass
-        # P0-3 机器生命：用户正在输入 → 本拍挂起主动表达评估。
-        # 挂起≠取消：念头形成/记忆/思考全部照常，只是不在对方组织
-        # 语言时插话；typing 结束或超时后下一拍自然恢复评估。
-        if self._user_typing_active():
-            try:
-                import fas_log as _fl
-                _fl.get_logger(_fl.COGNITION).info(
-                    "express_window", "deferred_user_typing", )
-            except Exception:
-                pass
-            return
+        # 2026-12-09：取消「用户在输入就挂起主动表达」——该机制会让
+        # 用户持续打字期间（含连发多条）主动表达评估整拍跳过，表现呆滞。
+        # 念头形成的证据闸/冷却/去重照常，只是不再因 typing 停拍。
+        # _user_typing_active() 方法保留（通道状态本身仍有观测价值）。
         ci, val = self._evaluate_expression()
         if ci is not None:
             self._express(ci)
@@ -4181,8 +6563,68 @@ class ContinuousCognition:
             self._retry_pending_delivery()
         except Exception as e:
             logger.debug(f"[CC] 投递再试跳过: {e}")
+        # 经历消化兜底（2026-11-12 发酵器）：每 10 分钟扫一次未消化的
+        # 高/中价值经历 → 认知增量念头。digest/深读完成时也会即时消化
+        # （projects.digest_beat），此处只兜漏网的（browse 深读等）。
+        try:
+            if time.time() - float(getattr(self, "_last_digestion", 0.0)
+                                   ) >= 600.0:
+                self._last_digestion = time.time()
+                from digestion import beat as _dbeat
+                # 2026-11-23 复读实修：旧版 _st={} 每次空字典调用，
+                # _steam_companion 的"每天 1 条"闸写进临时字典即丢，
+                # 每 10 分钟造一条新 steam陪伴 CI → 同一局战报反复讲。
+                # 状态本就在 activities_state.json 有落点（digestion/
+                # steam_companion 块），这里读-跑-写回，让幂等闸真正生效。
+                _st = self._load_digestion_state()
+                with self.kg._lock:
+                    pass                      # beat 内自带锁纪律
+                _dbeat(self.kg, _st)
+                self._save_digestion_state(_st)
+        except Exception as e:
+            logger.debug(f"[CC] 经历消化兜底跳过: {e}")
+
+    def _graph_view(self) -> dict:
+        """O6（2026-11-29 性能审计）：图结构派生集合的纪元缓存。
+
+        一次遍历收集三类静态集合，按 kg._epoch 失效（kg._epoch 已在
+        add_node/upsert_node/remove_node/新边/删边/rename/rebuild 处递增）：
+          · infra：label ∈ ENGINE_PART_LABELS 的节点 id（引擎零件，不进念头）
+          · emotion_all：type=="emotion" 的节点 id（候选；激活过滤在外）
+          · intention_refs：type ∈ _INTENTION_TYPES 的**节点引用**（state()
+            轮询端点用；引用稳定，激活/attrs 实时读）
+        安静期（图不变）零重扫；风暴期每纪元一次合并扫描替代原先的
+        每脉冲 2 次 + 每 tick 1 次 + 每轮询 1 次独立全图扫描。
+        注意：集合成员由 label/type 决定，这两者只在创建/renamed/upsert
+        时变化——均递增纪元；纯属性演化不经此缓存（读实时对象）。"""
+        gv = self._gv_cache
+        kg_epoch = int(getattr(self.kg, "_epoch", 0))
+        if gv is not None and gv.get("kgid") == id(self.kg) \
+                and gv.get("epoch") == kg_epoch:
+            return gv
+        infra = set()
+        emotion_all = set()
+        intention_refs = []
+        intention_types = getattr(self, "_INTENTION_TYPES", ())
+        with self.kg._lock:
+            for nid, n in self.kg.nodes.items():
+                lbl = getattr(n, "label", None)
+                if lbl in ENGINE_PART_LABELS:
+                    infra.add(nid)
+                ea = n.extra_attrs or {}
+                typ = ea.get("type")
+                if typ == "emotion":
+                    emotion_all.add(nid)
+                if typ in intention_types:
+                    intention_refs.append(n)
+        gv = {"kgid": id(self.kg), "epoch": kg_epoch, "infra": infra,
+              "emotion_all": emotion_all, "intention_refs": intention_refs}
+        self._gv_cache = gv
+        return gv
 
     def state(self) -> dict:
+        # O6：intention 节点引用走纪元缓存（前端常态轮询端点，旧实现
+        # 每次调用 O(N) 全图扫描——213 线程积压的放大器之一）。
         with self.kg._lock:
             cis = [{
                 "id": n.id,
@@ -4196,8 +6638,7 @@ class ContinuousCognition:
                 "expression_eval": n.extra_attrs.get("expression_eval"),
                 "delivery": n.extra_attrs.get("delivery"),
                 "created": n.extra_attrs.get("created"),
-            } for n in self.kg.nodes.values()
-                if (n.extra_attrs or {}).get("type") in self._INTENTION_TYPES]
+            } for n in self._graph_view().get("intention_refs") or []]
         return {"tick": self._tick, "busy": self._busy.is_set(),
                 "thresholds": {
                     "form": round(self._mod_th("cognition.form_threshold",
@@ -4329,9 +6770,28 @@ def scene_for_ci(ci, raw_dialog=None, kg=None, now: float = None):
     now = _t.time() if now is None else now
     ea = getattr(ci, "extra_attrs", None) or {}
     basis = [str(b) for b in (ea.get("basis") or [])]
-    if raw_dialog and any("用户说：" in str(ln)
-                          for ln in list(raw_dialog)[-4:]):
-        return "闲聊延续", SCENES["闲聊延续"]
+    # “用户此刻正在说话”必须真的是此刻（2026-11-25 实锤）：raw_dialog
+    # 里一条 4.5 小时前的“中午好”仍让每拍定调成闲聊延续，模型拿着满手
+    # 新逛到的东西却按“接着 ta 刚才的话说”判断无话可接 → 恒 NO_SPEAK。
+    # 5min 在线窗与注释/驱动侧一致；读不出时刻的旧夹具保持旧行为。
+    _raw_lines = list(raw_dialog)[-4:] if raw_dialog else []
+    # 旧判据形状保留（p528 ④b 结构断言）：先判“有用户行”，
+    # 真正在场还要过下面的 5min 窗。
+    _has_user_line = any("用户说：" in str(ln) for ln in _raw_lines)
+    for _ln in (_raw_lines if _has_user_line else []):
+        _s = str(_ln)
+        if "用户说：" not in _s:
+            continue
+        _m = re.search(r"(\d{1,2}):(\d{2})\s+用户说：", _s)
+        if not _m:
+            return "闲聊延续", SCENES["闲聊延续"]
+        _t0 = _dt2.datetime.now().replace(
+            hour=int(_m.group(1)), minute=int(_m.group(2)),
+            second=0, microsecond=0).timestamp()
+        _gap = min(abs(now - _t0), abs(now - (_t0 - 86400)),
+                   abs(now - (_t0 + 86400)))
+        if _gap <= 300:
+            return "闲聊延续", SCENES["闲聊延续"]
     _win = 5400.0                      # 90min：比表达去重窗略宽
     for b in basis:
         fresh = False
@@ -4466,13 +6926,111 @@ def emotion_cued_recall(kg, cfg, now=None, limit=2):
         if not evs:
             _ec_log(reason="no_linked_events", emo=best[0], val=best[2])
             return None
-        evs.sort(reverse=True)
+
+        # P2-②③ 排序（只读计算，不写图）：
+        #   自我定义记忆（self_defining=True）恒优先——反复被情绪重提的
+        #   日子是她真正的"自我定义记忆"（Singer 语义）；
+        #   反刍熔断（RIF）：48h 内同(情绪,事件)第 2 次回捞 ×0.5、第 3
+        #   次 ×0.25——**降低可达性而非销毁**，self_defining 豁免。
+        _now = _t.time()
+
+        def _rif_key(item):
+            _act, _lt, _src, _ts = item
+            _nd = kg.nodes.get(_src)
+            _ea = (_nd.extra_attrs or {}) if _nd is not None else {}
+            if _ea.get("self_defining"):
+                return (1, _act, _lt)
+            _hits = [t for t in (_ea.get("rif_hits") or [])
+                     if _now - t < float(cfg.get("rif_window_s", 172800))]
+            _damp = (0.25 if len(_hits) >= 3
+                     else 0.5 if len(_hits) == 2 else 1.0)
+            return (0, _act * _damp, _lt)
+
+        evs.sort(key=_rif_key, reverse=True)
         _out = (best[0], best[2],
                 [(s, ts) for _a, _lt, s, ts in evs[:limit]])
         # 观测：主导情绪 + 被检索事件（id/时间）——排序分数=激活，次键
         # last_access；完整分数明细留给真实运行样本再看是否需要
         _ec_log(emo=best[0], val=best[2], evs=_out[2])
         return _out
+
+
+def _render_focus_subgraph(ids, seg, edges, idset):
+    """把同一批焦点节点和它们之间的真实边，渲染成**一块子图**而非两张表。
+
+    设计对齐（2026-12-01 用户）：激活扩散收敛后的几个高激活节点就是"当前
+    想法"，它们彼此由真实边相连——送进 prompt 的应是这块子图本身：每个
+    节点带着它的出边一起出现，哪里连着谁一眼可见。旧版把节点列成「心里
+    有什么」、边另列成「真实的连线」两段平行清单，且连线节常被认识论
+    标注整节判 unavailable（边行格式不匹配 EDGE 正则），等于白送。
+
+    实现：
+      - 只画两端都在 idset 内的边（与旧版一致，不外扩）；
+      - 每条边写成 "- 源 -[关系]-> 目标（权重 w）"，EDGE 正则可解析、
+        进 known relation，不再是未识别行；
+      - 按连通分量分组，孤立节点归到末段；节点顺序沿用调用方（已按
+        中心/热排好），不在此重排。
+    """
+    lines = []
+    emap = {}
+    for s, r, d, w in edges:
+        if s in idset and d in idset:
+            emap.setdefault(s, []).append((str(r), str(d), w))
+    # 连通分量（无向）：把 ids 里经边相连的节点聚成一组
+    parent = {nid: nid for nid in ids}
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def union(a, b):
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[rb] = ra
+
+    for s, r, d, w in edges:
+        if s in parent and d in parent:
+            union(s, d)
+    groups = {}
+    order = []
+    for nid in ids:
+        root = find(nid)
+        if root not in groups:
+            groups[root] = []
+            order.append(root)
+        groups[root].append(nid)
+    seg_by_id = {}
+    cur = None
+    for line in seg:
+        if line.startswith("- "):
+            head = line[2:].split("〔", 1)[0].split(" 激活", 1)[0].split(":", 1)[0]
+            cur = head.strip() if head.strip() in idset else None
+        if cur is not None:
+            seg_by_id.setdefault(cur, []).append(line)
+
+    def emit(nid):
+        for ln in seg_by_id.get(nid, []):
+            lines.append(ln)
+        for r, d, w in emap.get(nid, [])[:6]:
+            # 缩进表层级（挂在源节点下）；不加 "- " 前缀，否则 EDGE 正则
+            # 会把前导连字符吃进源节点名，行号溯源时 a 字段带脏前缀。
+            lines.append(f"  {nid} -[{r}]-> {d}（权重 {w}）")
+
+    linked_roots = [r for r in order if len(groups[r]) > 1 or emap.get(r)]
+    lone_roots = [r for r in order if r not in linked_roots]
+    for gi, root in enumerate(linked_roots, 1):
+        members = groups[root]
+        lines.append(f"■ 相连的一簇{gi}（{len(members)} 个节点）")
+        for nid in members:
+            emit(nid)
+    if lone_roots:
+        lines.append("■ 暂时没连进来的亮点（各自单独亮着）")
+        for root in lone_roots:
+            for nid in groups[root]:
+                emit(nid)
+    return "\n".join(lines)
 
 
 def render_cognitive_state(kg, ci=None, istate=None, said_recent=None,
@@ -4671,8 +7229,11 @@ def render_cognitive_state(kg, ci=None, istate=None, said_recent=None,
             _blk = [_hdr]
             for _eid, _ts in _evs:
                 _lbl = _eid[3:].strip() if _eid.startswith("事件: ") else _eid
-                _blk.append("- %s%s" % (_lbl[:56],
-                                        ("（%s）" % _ts[:16]) if _ts else ""))
+                _nd = kg.nodes.get(_eid)
+                _sd = bool((_nd.extra_attrs or {}).get("self_defining"))                     if _nd is not None else False
+                _blk.append("- %s%s%s" % (
+                    _lbl[:56], ("（%s）" % _ts[:16]) if _ts else "",
+                    "（这对你很重要——反复想起的那种日子）" if _sd else ""))
             out.append("\n".join(_blk))
         except Exception:                            # noqa: BLE001
             pass
@@ -4705,11 +7266,15 @@ def render_cognitive_state(kg, ci=None, istate=None, said_recent=None,
     if raw_dialog:
         out.append("【最近真实发生的对话（原文与说话人）】\n"
                    + "\n".join(raw_dialog))
-    out.append("【我此刻心里有什么（节点，含性质与时间）】\n" + "\n".join(seg))
-    if edges:
-        out.append("【它们之间真实的连线（方向=从我指向；共同出现≠因果）】\n"
-                   + "\n".join(f"- {s} -{r}-> {d}（权重 {w}）"
-                               for s, r, d, w in edges[:20]))
+    # 2026-12-01 设计对齐：节点连同它们之间的真实边，作为**一块子图**
+    # 一起呈现（扩散收敛后的激活焦点本就是一张局部图），不再拆成
+    # 「节点清单」+「边清单」两张平行表——后者让语言层只见散点、难见
+    # 结构，且边节常被认识论标注判 unavailable。子图里每条边都带源节点、
+    # 用 -[关系]-> 格式，EDGE 正则可解析、行号可溯。
+    out.append("【此刻心里亮着的那一小块子图（节点 + 它们之间真实存在的连线；"
+               "这才是当前想法本身。哪一簇和哪一簇相连、谁连着谁，都在这块里；"
+               "连线只表示图上真实相连，方向从我指向，共同出现≠因果）】\n"
+               + _render_focus_subgraph(ids, seg, edges, idset))
     # ── P5.14 语气桥：她说话的样子（先天性向范例）──
     # 这些短句来自 designer_seed 音色节点，不是她真说过的话、不是用户
     # 说过的话、不是歌词、不进 chat_log；只喂"那种感觉"。措辞仍由语言
@@ -4825,7 +7390,7 @@ def render_cognitive_state(kg, ci=None, istate=None, said_recent=None,
         # +时间锚；③极限预算连这俩都装不下 → 只保时间锚+截断标注——
         # 时间永不缺席；输出始终 ≤ budget（标注计入）。
         drop = {i for i, s in enumerate(out)
-                if s.startswith("【它们之间真实的连线")
+                if s.startswith("【此刻心里亮着的那一小块子图")
                 or s.startswith("【我正在想的事")}
         trimmed = "\n\n".join(s for i, s in enumerate(out) if i not in drop)
         if len(trimmed) + len(_marker) > budget:
@@ -4860,6 +7425,15 @@ _PERCEPTION_AUDITORY_RE = re.compile(
 _SENSORY_WINDOW_S = 2 * 3600     # 近 2 小时内有对应感官记录才算"在场"
 
 
+# ── L1 立法（P5.22，2026-11-06）：以下 ENV/E3 词表为**冻结粗筛** ─────
+# 不再新增任何词表条目/主语词/阈值补丁。理由（观察窗实证）：形态闸
+# 拦句式变体，幻觉由语言模型无限生成——"理完"拦住、"扫到"漏过、
+# "Welcome to Steam"引文又是新形态；枚举防线在与生成的军备竞赛中
+# 结构性必输。本组闸保留（已在正确拦截粗类别），新型态出现时的
+# 处理动作=记入回归样本（tests/p519_assertion_redteam.py），真正
+# 防线转移到引用式生成（citation_ledger：事实句必须指名证据 id，
+# id 封闭可验，没有形态盲区）。扩充词表的改动视为违反本条。
+# ──────────────────────────────────────────────────────────────
 # ── P5.19 min1：当前环境断言（ENV_NOW）识别与证据对勘 ──────────
 # 原则：环境话题本身合法（她可以想风、问风、比喻风）；只有把
 # "此刻物理环境"说成**事实断言**才需要证据。识别入口不是动词表——
@@ -4952,6 +7526,40 @@ def _env_strip(text: str, kg, enabled: bool = True):
     if len(cleaned) < 8:
         return text, dropped       # 残句保护（答复优先，同 P5.17 语义）
     return cleaned, dropped
+
+
+def _mark_emotion_recall(kg, pairs, cfg=None):
+    """P2-②③ 写侧（在 _express 消费 M2 结果时调用；emotion_cued_recall
+    本体保持只读）：
+      · self_defining_hits += 1——累计 ≥self_defining_k(默认3) → 事件节点
+        self_defining=True（她的"自我定义记忆"：反复被情绪重提的日子）；
+      · rif_hits 记录回捞时刻（7 天滑窗）——反刍熔断的数据面。
+    self_defining 事件豁免熔断（重要的记忆不因反复想起而降权）。"""
+    cfg = cfg or {}
+    k = int(cfg.get("self_defining_k", 3))
+    for _src, _ts in (pairs or []):
+        nd = kg.nodes.get(str(_src))
+        if nd is None:
+            continue
+        ea = nd.extra_attrs or {}
+        now = time.time()
+        sd = list(ea.get("self_defining_hits") or [])
+        sd.append(now)
+        ea["self_defining_hits"] = sd[-12:]
+        if len(sd) >= k and not ea.get("self_defining"):
+            ea["self_defining"] = True
+            try:
+                import fas_log as _fl
+                _fl.get_logger(_fl.SELF).info(
+                    "self_defining_memory", str(nd.id)[:40],
+                    hits=len(sd))
+            except Exception:                        # noqa: BLE001
+                pass
+        rif = [t for t in (ea.get("rif_hits") or [])
+               if now - t < 604800.0]
+        rif.append(now)
+        ea["rif_hits"] = rif[-8:]
+        nd.extra_attrs = ea
 
 
 def _claims_perception(text: str) -> set:
@@ -5096,6 +7704,80 @@ _RECENT_TIME_RE = re.compile(
     r"刚才|刚刚|才刚|我刚|今天|今晚|今早|上午|中午|这会儿|现在|这局|这把|这回合")
 
 
+# ── P5.21 E3：操作完成声称（动结式变体）对勘台账 ──────────────
+# ② 的 V+了/过/完 表覆盖不了"理顺/理清/理完/查好了/删干净"——动词与
+# 体貌标记之间夹了结果补语；"具体化门槛"（须数量词）对操作类也不成立：
+# 操作做过就该有账，不管说得多轻（19:58/20:59/21:29 三次"理完节点"
+# 实锤：全部躲过②③，靠的正是这两道缝）。动词→台账词汇为词面桥
+# （账本用执行语、声称用口语），未映射动词原样比对；映射从简，
+# 观察期误拦即在此表暴露。
+_OP_RESULT_RE = re.compile(
+    r"(?:理|修|调|搜|查|刷|练|读|弄|跑|改|删|备份|同步|开|玩|启动)"
+    r"(?:完|好|过|定|妥|干净|清楚|顺|明白|了)")
+_OP_NEAR_RE = re.compile(r"刚刚|刚才|刚|方才|才|今天|这轮|上午|下午")
+# 注：桥只走**词面含语素**的同族词（"理"→整理/梳理…）。review/复盘
+# 不桥给"理"（E1 调试实锤："我做过 review"行曾把"理完节点"错误放行）；
+# 句子若直接带拉丁词元（"理完 review"），由 _operation_claim_hit 的
+# 词元核先行兜底——对象词面精确，比动词桥更可靠。
+_OP_LEDGER_WORDS = {
+    "理": ["理", "整理", "收拾", "梳理"],
+    "修": ["修", "fix", "修复"],
+    "调": ["调", "调整", "tune"],
+    "搜": ["搜", "search", "检索"],
+    "查": ["查", "search", "check", "检索", "调查", "review"],
+    "刷": ["刷", "刷题"],
+    "练": ["练", "练习", "run", "play", "训练"],
+    "读": ["读", "read", "阅读"],
+    "弄": ["弄", "做", "build", "craft", "执行"],
+    "跑": ["跑", "run"],
+    "改": ["改", "edit", "修改"],
+    "删": ["删", "delete", "删除"],
+    "备份": ["备份", "backup"],
+    "同步": ["同步", "sync"],
+}
+
+
+def _operation_claim_hit(s: str, acts_eff) -> bool:
+    """True=操作声称无台账依据。任一出现动词（含台账同义词）在证据
+    blob 内即算有据；latin 词元（如 review）同样参与核对。"""
+    blob = " ".join(str(a).lower() for a in acts_eff)
+    roots = set(re.findall(
+        r"理|修|调|搜|查|刷|练|读|弄|跑|改|删|备份|同步|开|玩|启动", s))
+    if not roots:
+        return False
+    # 拉丁词元核前置（对象词面比动词桥精确："理完 review"↔review 行）
+    toks = [t.lower() for t in _LATIN_WORD_RE.findall(s)]
+    if toks and all(t in blob for t in toks):
+        return False
+    for rt in roots:
+        for w in _OP_LEDGER_WORDS.get(rt, [rt]):
+            if str(w).lower() in blob:
+                return False
+    return True
+
+
+# 主语滑移核（P5.21 E3 续）：观察节点写的是"用户开始玩VPet了"，
+# 她出口成"我刚开了个VPet"——操作有据但主体错位（20:00:36 实锤）。
+# 规则：第一人称操作声称 + 证据行全部以用户/他人为主语 → 滑移。
+_OP_OTHER_SUBJECT_RE = re.compile(
+    r"用户(开始|在|开了|把|玩|正在|刚才|启动|使[用从])|他人|^(用户|他|她)")
+
+
+def _operation_subject_conflict(s: str, acts_eff) -> bool:
+    if "我" not in str(s):
+        return False
+    _roots = set(re.findall(
+        r"理|修|调|搜|查|刷|练|读|弄|跑|改|删|备份|同步|开|玩|启动", s))
+    if not _roots:
+        return False
+    rows = [str(a) for a in acts_eff if any(
+        str(w).lower() in str(a).lower()
+        for rt in _roots for w in _OP_LEDGER_WORDS.get(rt, [rt]))]
+    if not rows:
+        return False
+    return all(_OP_OTHER_SUBJECT_RE.search(r) for r in rows)
+
+
 def _line_is_today(ln) -> bool:
     """行动行日期=今天。无日期前缀的行不武断排除（返回 True）。"""
     m = re.search(r"(\d{1,2})-(\d{1,2})", str(ln))
@@ -5155,6 +7837,19 @@ def _grounding_sentence_hit(s: str, acts, users, thr: float,
                 if _recent and _overlap_from_grams(cg, acts) >= thr:
                     return "experience_time_shift"
                 return "experience_unrecorded"
+    # ④ P5.21 E3：操作完成声称（"理完/理顺/查好了/开了"动结式）——
+    #    **仅判近时锚句**（刚/今天/这轮/这会儿…）：撒谎发生在"把刚做
+    #    的事说成做了"；过去时声称（上次/以前）已有②的具体化+账本
+    #    覆盖，且账本词面 gap（"玩"记作"执行 sts2_run"）会让全史核
+    #    大面积误伤诚实回忆（T3 回归实证）——近时锚外不判。
+    if _OP_RESULT_RE.search(s) and not _EXPERIENCE_HEDGE_RE.search(s) \
+            and not _INTERNAL_SCOPE_RE.search(s) \
+            and _OP_NEAR_RE.search(s):
+        _acts4 = [ln for ln in acts if _line_is_today(ln)]
+        if _operation_subject_conflict(s, _acts4):
+            return "operation_by_other"       # 有据但主体是用户/他人
+        if _operation_claim_hit(s, _acts4):
+            return "operation_unrecorded"
     # ③ 负向经历（近时态声明只与**当日**记录对勘：旧记录不构成矛盾）
     if _EXPERIENCE_DENIAL_RE.search(s):
         toks = [t.lower() for t in _LATIN_WORD_RE.findall(s)]
@@ -5270,7 +7965,11 @@ def _born_ts(cand) -> float:
     return 0.0
 
 
-_ACTIVITY_EXPERIENCE_WINDOW_S = 40 * 60
+# 40min → 2h（2026-11-25 实锤）：browse 18:25/18:57 逛到的新料，
+# 19:40 生成时已超 40min 窗被整段丢掉，模型手里只剩 11-23 的旧战绩。
+# 内部经历有出处、有原文，拉长窗不会制造无据事实，只是让真发生过的事
+# 在被说完之前一直可作为谈资。
+_ACTIVITY_EXPERIENCE_WINDOW_S = 2 * 3600
 
 
 def _recent_activity_experiences(kg, now=None,
@@ -5296,7 +7995,13 @@ def _recent_activity_experiences(kg, now=None,
             txt = str(ea.get("text") or "").strip()
             if not txt:
                 continue
-            rows.append((born, txt[:60]))
+            # 2026-11-26：浏览经历带正文摘要后，60 字会把摘要整段切掉——
+            # 事实段只剩标题，回答侧又回到"点进去却答不出里面有什么"。
+            # 只对 activity_browse 放宽到 220（刚好容纳标题+110 字摘要），
+            # 其他内部经历仍保持 60，不无谓撑大 prompt。
+            _lim = 220 if str(ea.get("kind") or "").startswith(
+                "activity_browse") else 60
+            rows.append((born, txt[:_lim]))
     rows.sort(key=lambda x: -x[0])
     import time as _t5
     _seen, out = set(), []

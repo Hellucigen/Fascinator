@@ -13,6 +13,9 @@ data/*
 !data/activities_plugins/**
 !data/skill_plugins/
 !data/skill_plugins/**
+# 例外区里的字节码仍不入库（此前漏了，2 个 .pyc 被误跟踪）
+data/activities_plugins/**/__pycache__/
+data/skill_plugins/**/__pycache__/
 data/api_token.json
 data/llm_config.json
 data/llm_secret.json
@@ -48,3 +51,8 @@ docs/legacy_fascinator/deliverables/
 docs/legacy_fascinator/experiments/
 docs/legacy_fascinator/experiment_dynamic_revalidation/
 docs/legacy_fascinator/FAS_Paper_I/
+
+# 人工升级前留档（2026-11-04 清理：根目录曾漏抓一个 29MB 的 backup_p513_*）
+backup_p[0-9]*/
+backup_p[0-9]*
+*.bak

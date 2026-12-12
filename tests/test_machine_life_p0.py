@@ -101,13 +101,13 @@ check("P1-6 两个锚不上的引用→独立性无法确认，零计数",
 # 这里验证语义等价的 adjust+冷却字段路径；HTTP 层由运行验证覆盖）
 pn = kg.nodes["偏好: 味噌拉面"]
 conf0 = float(pn.confidence)
-pn.extra_attrs["last_neg_adjust"] = "2026-11-04 21:00:00"
+pn.extra_attrs["last_neg_adjust"] = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(time.time() - 3600))
 # 9 冷却期内：register 不再生成新候选（neg_candidate_open 由审批关闭）
 pn.extra_attrs["neg_candidate_open"] = False
 r9 = sm.register_counter_evidence("味噌拉面", ["11-04 21:30 味噌拉面第三次踩雷"])
 check("P1-9 冷却期内（1 天内已下调过）→不再生成下调候选",
       r9["downgrade"] is None and r9["reason"] == "cooldown_1d", str(r9))
-pn.extra_attrs["last_neg_adjust"] = "2026-11-01 21:00:00"   # 冷却外
+pn.extra_attrs["last_neg_adjust"] = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(time.time() - 2 * 86400))   # 冷却外
 # 8 人工批准路径（直接调 adjust，等价于审批通过后的调用）
 ok = sm.adjust_preference_confidence("味噌拉面", -0.05)
 check("P1-8 审批通过→adjust(-0.05) 生效且记 last_neg_adjust",

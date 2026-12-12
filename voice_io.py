@@ -23,6 +23,7 @@
 """
 from __future__ import annotations
 
+import collections
 import logging
 import os
 import queue
@@ -38,6 +39,16 @@ CHUNK = 512               # silero v5+ 16k 要求 512 样本/块（32ms）
 
 STATE_IDLE, STATE_LISTEN = "idle", "listening"
 STATE_RECOGNIZING, STATE_THINKING, STATE_SPEAKING = "recognizing", "thinking", "speaking"
+
+# 回声感知打断（voice_interrupt 包，2026-11-18）：播放参考底账、NLMS 消波、
+# 声学回声守卫、打断仲裁、ASR 文本守卫——概念为公开语音工程实践，
+# 实现本仓库原创。失败只降级（__init__ 全 try/except），不拖垮语音链路。
+try:
+    from voice_interrupt import (EchoReference, BargeArbiter, TextGuard)
+    _VI_OK = True
+except Exception as _e:                       # noqa: BLE001
+    logger.warning("[Voice] voice_interrupt 不可用，打断退回裸 VAD：%r", _e)
+    _VI_OK = False
 
 
 class _Epoch:
@@ -122,18 +133,86 @@ class VadBackend:
             return float(self.model(t, SR).item())
 
 
+def _add_nvidia_dll_dirs():
+    r"""把 nvidia-*-cu12 pip 包的 bin 目录加入 DLL 搜索路径。
+
+    cublas/cudnn 的 DLL 位于 site-packages/nvidia/<pkg>/bin，Windows
+    默认不搜索该处；ctranslate2 GPU 推理加载它们的前提。注意
+    nvidia.cublas 是 namespace 包（无 __file__）——必须用 __path__。
+    全程静默容忍（失败则由 AsrBackend 的 CPU 回退兜住）。
+    """
+    import ctypes as _c
+    import os as _o
+    import importlib as _il
+    try:
+        # AddDllDirectory 只对启用了默认搜索目录集的进程生效——
+        # ctranslate2 按裸名 LoadLibrary 依赖时靠这一步接上。
+        _c.windll.kernel32.SetDefaultDllDirectories(0x1802)  # DEFAULT_DIRS|APP|SYSTEM32
+    except Exception:                         # noqa: BLE001
+        pass
+    for mod in ("nvidia.cublas", "nvidia.cudnn", "nvidia.cuda_nvrtc",
+                "nvidia.cuda_runtime"):
+        try:
+            m = _il.import_module(mod)
+            for root in list(getattr(m, "__path__", []) or []):
+                d = _o.path.join(root, "bin")
+                if _o.path.isdir(d):
+                    _o.add_dll_directory(d)
+                    # 旧式搜索兜底：ctranslate2 内部 LoadLibrary 走
+                    # PATH 序列（AddDllDirectory 对其不生效，实测）。
+                    _o.environ["PATH"] = d + _o.pathsep + _o.environ.get(
+                        "PATH", "")
+        except Exception:                         # noqa: BLE001
+            continue
+
+
 class AsrBackend:
     """faster-whisper（multilingual：日语为主、兼容用户中文输入）。"""
 
-    def __init__(self, model_size: str = "small", device: str = "cpu",
-                 compute_type: str = "int8"):
+    def __init__(self, model_size: str = "small", device: str = "auto",
+                 compute_type: str = None):
         self.model = None
         self.reason = ""
         self._lock = threading.Lock()
         try:
             from faster_whisper import WhisperModel
-            self.model = WhisperModel(model_size, device=device,
-                                      compute_type=compute_type)
+            # P5.22 GPU ASR：auto=有 CUDA 设备则 cuda/float16，否则 cpu/int8；
+            # GPU 初始化失败自动回退 CPU（驱动波动不冻结对话链路）。
+            _dev, _ct = device, compute_type
+            if _dev == "auto":
+                try:
+                    import ctranslate2 as _c2
+                    _dev = "cuda" if _c2.get_cuda_device_count() > 0 else "cpu"
+                    if _dev == "cuda":
+                        _add_nvidia_dll_dirs()   # nvidia pip 包的 bin 目录注册
+                except Exception:                 # noqa: BLE001
+                    _dev = "cpu"
+            if _ct is None:
+                _ct = "float16" if _dev == "cuda" else "int8"
+            try:
+                self.model = WhisperModel(model_size, device=_dev,
+                                          compute_type=_ct)
+            except Exception:                     # noqa: BLE001
+                if _dev != "cpu":
+                    self.model = WhisperModel(model_size, device="cpu",
+                                              compute_type="int8")
+                    _dev, _ct = "cpu", "int8"
+                else:
+                    raise
+            # GPU 故障往往要到首次 encode 才暴露（DLL 版本错位等）
+            # ——加载期用 0.2s 静音做金丝雀自检，失败当场降回 CPU，
+            # 绝不让语音链路带着坏后端进运行时。
+            if _dev != "cpu":
+                try:
+                    import numpy as _np2
+                    self.model.transcribe(
+                        _np2.zeros(1600, dtype=_np2.float32), language="en")
+                except Exception:                 # noqa: BLE001
+                    logger.warning("[Voice] GPU 推理自检失败，降回 CPU")
+                    self.model = WhisperModel(model_size, device="cpu",
+                                              compute_type="int8")
+                    _dev, _ct = "cpu", "int8"
+            logger.info("[Voice] ASR 后端: %s/%s", _dev, _ct)
         except Exception as e:                    # noqa: BLE001
             self.reason = f"faster-whisper unavailable: {type(e).__name__}: {e}"
             logger.warning("[Voice] %s", self.reason)
@@ -374,6 +453,17 @@ class VoicePipeline:
         self._reason = ""
         # 可注入时钟（默认真实时钟；测试可推进模拟静默超时）
         self._clock = time.time
+        # ── 回声感知打断（全部可降级；失败退回裸 VAD 半双工）──
+        self._echo_ref = EchoReference(now=self._clock) if _VI_OK else None
+        self._barge = BargeArbiter(
+            self._echo_ref, vad_prob_fn=None, clock=self._clock) \
+            if _VI_OK else None
+        self._text_guard = TextGuard() if _VI_OK else None
+        self._recent_tts_texts: "collections.deque[str]" = \
+            collections.deque(maxlen=4)
+        self.stats.setdefault("barge_suppressed", 0)
+        self.stats.setdefault("barge_interrupts", 0)
+        self.stats.setdefault("text_guard_drops", 0)
 
     # ── 状态与后端（懒加载：只有用到才付模型成本）──
     def _ensure_backends(self):
@@ -408,7 +498,9 @@ class VoicePipeline:
               "asr_language": self.config.get("voice_asr_language", "auto"),
               "backends": {}, "stats": dict(self.stats),
               "progress": dict(self._progress) if self._progress else None,
-              "reason": self._reason}
+              "reason": self._reason,
+              "interrupt": ("echo-aware" if self._barge is not None
+                            else "bare-vad")}
         for name, obj in (("vad", self._vad), ("asr", self._asr),
                           ("asr_zh", self._asr_zh), ("tts", self._tts)):
             if obj is None:
@@ -481,6 +573,25 @@ class VoicePipeline:
         chunk = arr.copy()
         prob = self._vad.speech_prob(chunk) if self._vad else 0.0
         now = self._clock()
+        # ── 播放期：回声感知仲裁（2026-11-18）──
+        # 她说话期间，VAD 触发不再等于"用户开口"——先问仲裁器这块声音
+        # 是不是她自己的回声。判回声：不开始分段、不刷新语音时间戳
+        # （回声不该把分段链路搅活）；判近端人声：真打断 + 话头交接。
+        if self._barge is not None and \
+                (self._state == STATE_SPEAKING or self._out is not None):
+            v = self._barge.feed(chunk, tts_playing=True, vad_prob=prob)
+            verdict = v.get("verdict")
+            if verdict == "interrupt":
+                self.stats["barge_interrupts"] += 1
+                self._interrupt()
+                self._seg_active = True
+                pre = v.get("preroll")
+                self._seg_buf = [pre, chunk] if pre is not None and \
+                    getattr(pre, "size", 0) else [chunk]
+                self._last_speech_ts = now
+            elif verdict == "suppressed":
+                self.stats["barge_suppressed"] += 1
+            return                                    # 播放期分段由仲裁接管
         if prob >= 0.5:
             self._last_speech_ts = now
             if not self._seg_active:
@@ -567,6 +678,19 @@ class VoicePipeline:
                 self.log.info("[Voice] 识别为空/失败: %s", res.get("error", ""))
                 self._set_state(STATE_LISTEN if self._stream else STATE_IDLE)
                 continue
+            # 文本守卫（2026-11-18）：幻觉清单/prompt 泄漏拦下，与她刚
+            # 播报内容高度重合的转录降置信（自证回声的文本层旁证）。
+            if self._text_guard is not None:
+                g = self._text_guard.check(
+                    text, audio_s=float(res.get("dur_s") or 0.0),
+                    tts_recent_texts=tuple(self._recent_tts_texts))
+                if not g["pass"]:
+                    self.stats["text_guard_drops"] += 1
+                    self.log.info("[Voice] 文本守卫拦下(%s): %r",
+                                  g["reason"], text[:40])
+                    self._set_state(STATE_LISTEN if self._stream
+                                    else STATE_IDLE)
+                    continue
             self.stats["recognized"] += 1
             self.log.info("[Voice] 听到[%s]: %s", res.get("lang"), text[:60])
             if ep != self._epoch.current:
@@ -654,6 +778,10 @@ class VoicePipeline:
                       int(dur_s * 1000), note, self._tts.name)
         self._set_progress("playing", 55, "%.1fs 音频播放中" % dur_s)
         self._set_state(STATE_SPEAKING)
+        # 回声守卫的底账：这句播报的文本进自证重合名单；PCM 播放时逐块
+        # 入参考历史（麦克风听到的"她的声音"由此可被声学解释）。
+        if self._echo_ref is not None:
+            self._recent_tts_texts.append(tts_text[:80])
         try:
             import sounddevice as sd
             self._out = sd.OutputStream(samplerate=sr, channels=1,
@@ -664,7 +792,10 @@ class VoicePipeline:
             for i in range(0, len(pcm), step):
                 if ep != self._epoch.current:     # 播放中被打断
                     break
-                self._out.write(pcm[i:i + step])
+                blk = pcm[i:i + step]
+                if self._echo_ref is not None:
+                    self._echo_ref.push(blk, sr)  # 参考入账（barge/守卫用）
+                self._out.write(blk)
                 played += min(step, len(pcm) - i)
                 if played % (step * 5) == 0:      # 每 0.5s 上报播放进度
                     self._set_progress("playing",

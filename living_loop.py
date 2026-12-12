@@ -14,6 +14,7 @@ import json
 import logging
 import os
 import re
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -102,6 +103,8 @@ class ActivityLedger:
         self.experiences = []
         self.share_candidates = []
         self.daily = {}                  # {"YYYY-MM-DD": 网络调用次数}
+        import threading as _threading
+        self._wlock = _threading.RLock()  # shared 单例跨线程使用（性能审计）
         self._load()
 
     def _load(self):
@@ -124,17 +127,39 @@ class ActivityLedger:
     def count_web_call(self, daily_budget):
         import datetime
         today = datetime.date.today().isoformat()
-        self.daily[today] = int(self.daily.get(today, 0)) + 1
-        self.save()
+        with self._wlock:
+            self.daily[today] = int(self.daily.get(today, 0)) + 1
+            self.save()
 
     def save(self):
-        os.makedirs(os.path.dirname(self.path), exist_ok=True)
-        json.dump({"activities": [a for a in self.activities.values()],
-                   "experiences": self.experiences,
-                   "share_candidates": self.share_candidates,
-                   "daily_web_calls": self.daily},
-                  open(self.path, "w", encoding="utf-8"),
-                  ensure_ascii=False, indent=1, default=str)
+        with self._wlock:
+            os.makedirs(os.path.dirname(self.path), exist_ok=True)
+            json.dump({"activities": [a for a in self.activities.values()],
+                       "experiences": self.experiences,
+                       "share_candidates": self.share_candidates,
+                       "daily_web_calls": self.daily},
+                      open(self.path, "w", encoding="utf-8"),
+                      ensure_ascii=False, indent=1, default=str)
+
+
+_LEDGER_SHARED = {}              # abspath → 实例（2026-11-29 性能审计）
+_LEDGER_SHARED_LOCK = threading.Lock()
+
+
+def shared_activity_ledger(path):
+    """同路径单例：旧行为是每拍 8-15 次构造、每次全量 json.load
+    living_ledger.json。共享实例后状态沿内存演进、save 落盘语义不变；
+    不同路径各自独立（测试隔离不受影响）。实例带 _wlock，跨线程安全。"""
+    key = os.path.abspath(path)
+    inst = _LEDGER_SHARED.get(key)
+    if inst is not None:
+        return inst
+    with _LEDGER_SHARED_LOCK:
+        inst = _LEDGER_SHARED.get(key)
+        if inst is None:
+            inst = ActivityLedger(path)
+            _LEDGER_SHARED[key] = inst
+    return inst
 
 
 # ── 探索器（网页=不可信输入） ─────────────────────────────────

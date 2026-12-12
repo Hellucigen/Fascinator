@@ -180,11 +180,18 @@ def update_clock_state(kg, engine=None, now: datetime = None,
             sn = Node(id=STATE_NODE_ID, weight=0.5,
                       label="declarative-semantic", graph_space="self",
                       extra_attrs={"type": "temporal_state",
-                                   "canon": "cognitive_state"})
+                                   "canon": "cognitive_state",
+                                   # 2026-11-23 用户要求"时间认知可见"：时钟状态
+                                   # 携带的 date/hour/bucket 是真实世界事实，显式
+                                   # 授权进认知内容层（is_cognitive_visible 认此
+                                   # 标记）。仍非发射节点：参与召回/回答，不泵能量。
+                                   "cognitive_visible": True})
             kg.add_node(sn)
         ea = dict(sn.extra_attrs or {})
         for stale in ("sleep_relation", "ideal_window"):   # 裁判字段清除
             ea.pop(stale, None)
+        # 既有图（升级前播种的节点）补齐授权标记，幂等
+        ea.setdefault("cognitive_visible", True)
         prev_bucket = ea.get("bucket")
         load = float(BUCKET_CIRCADIAN.get(bucket, 0.0))
         prev_load = float(BUCKET_CIRCADIAN.get(str(prev_bucket or ""), load))

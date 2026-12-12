@@ -121,13 +121,16 @@ check("①c 带真新料（新事件）→ 放行不误杀",
       o._has_new_evidence(c_new, NOW) is True
       and o._semantic_repeat_hit(c_new, "接着新事件说", NOW) is None)
 
-# ①d 用户新话语 → 仍放行
+# ①d 念头全建立在用户话语上 → 不可说
+# （2026-11-18 复读实修语义：_has_new_evidence 过滤 话语_/回答记录
+# basis——"不是她经历过的事，没有新料"防复读用户的话；真新料由
+# ①c 的事件/概念节点承载，另测。）
 utt_new = node("话语_新2", "utterance_event", iso(NOW - 40),
                text="刚下的新服")
 kg.add_node(utt_new)
 c_u = ci(["话语_新2"])
-check("①d 用户新话语=新原料 → 放行",
-      o._has_new_evidence(c_u, NOW) is True)
+check("①d 念头全建立在用户话语上 → 不可说（防复读语义）",
+      o._has_new_evidence(c_u, NOW) is False)
 
 # ── ② 自我点评燃料切断：刚出口的主动话不进「最近已说出口」材料 ──
 rows = [

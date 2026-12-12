@@ -57,7 +57,6 @@ def main():
             log.flush()
             if pass_no == 1:
                 pending.append((cond, task_key, seed))
-            done += 1 if False else 0
             continue
           done += 1
           print(f"[w{worker_id}] {cond} {task_key} seed{seed}: "
@@ -66,43 +65,6 @@ def main():
     print(f"[w{worker_id}] slice complete: {done} runs (+retries)")
     log.close()
     return
-
-
-def _old_main():
-    done = 0
-    for cond, task_key, seed in combos:
-        try:
-            m = R.run_task(cond, task_key, seed, llm, log)
-        except R.InvariantViolation as e:
-            m = {"condition": cond, "task": task_key, "seed": seed,
-                 "success": 0, "harness_valid": False,
-                 "failure_class": "INVALID_HARNESS_RUN",
-                 "failure_reason": str(e)[:200]}
-            log.write(json.dumps({"type": "task_result", **m},
-                                 ensure_ascii=False) + "\n")
-            log.flush()
-        except R.InfrastructureError as e:
-            m = {"condition": cond, "task": task_key, "seed": seed,
-                 "success": 0, "harness_valid": True,
-                 "failure_class": "INFRASTRUCTURE_FAILURE",
-                 "failure_reason": str(e)[:200]}
-            log.write(json.dumps({"type": "task_result", **m},
-                                 ensure_ascii=False) + "\n")
-            log.flush()
-        except R.CoreModuleError as e:
-            m = {"condition": cond, "task": task_key, "seed": seed,
-                 "success": 0, "harness_valid": False,
-                 "failure_class": "INVALID_HARNESS_RUN",
-                 "failure_reason": str(e)[:200]}
-            log.write(json.dumps({"type": "task_result", **m},
-                                 ensure_ascii=False) + "\n")
-            log.flush()
-        done += 1
-        print(f"[w{worker_id}] {cond} {task_key} seed{seed}: "
-              f"succ={m.get('success')} class={m.get('failure_class','none')}",
-              flush=True)
-    print(f"[w{worker_id}] slice complete: {done} runs")
-    log.close()
 
 
 if __name__ == "__main__":

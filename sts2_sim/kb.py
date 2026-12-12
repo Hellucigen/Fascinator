@@ -9,6 +9,7 @@
   3 当前情境：临时情境节点（S.前缀，run 间可整体清理），播种扩散。
 """
 import json
+import math
 import os
 
 _DIR = os.path.dirname(os.path.abspath(__file__))
@@ -116,6 +117,54 @@ def import_kb(kg):
             stats["rel"] += 1
         else:
             stats["skipped"] += 1
+    # v0.113.0+ 新角色机制补建（本地 mechanics.json 档案未收录，来源：
+    # mod v0.19.5 官方 API 文档 combat.player.arrows / melody + 实测卡面）。
+    # 幂等；与既有机制同构（declarative-semantic / type=mechanism），
+    # 让 situation_seed 的播种与卡牌"使用->机制"边有真实端点可挂。
+    for _mid, _gc, _desc, _pre, _eff in (
+        ("M.arrow", "GC:期望收益",
+         "箭矢：Fool 的第二资源，射击牌消耗箭矢、射出后回收",
+         ["combat.player.arrows.available"], "消耗箭矢造成伤害/异常"),
+        ("M.melody", "GC:机会成本",
+         "旋律：Wah/Cho/Ki 标签，部分效果依赖本回合已打出组合",
+         ["combat.player.melody"], "按已触发旋律标签数增强/触发组合"),
+        # 2026-11-23 牌型理解（用户"能理解技能牌和能力牌吗"）：
+        # /state 每张手牌都有 card_type=attack/skill/power，但旧链路
+        # （card_text + parse + instantiate）全程丢掉这个字段——图里
+        # 分不出能力牌（持续整场的投资）与技能牌（即时资源交换）。
+        # 三类牌型作为机制节点幂等补建，各自接到价值源避免孤岛。
+        ("M.cardtype_attack", "GC:期望收益",
+         "攻击牌：以造成伤害为主的即时牌，是削血/斩杀的直接手段",
+         ["combat.hand.card_type"], "打出→削减敌方血量"),
+        ("M.cardtype_skill", "GC:机会成本",
+         "技能牌：格挡/抽牌/上状态等即时效果，用能量换即时资源",
+         ["combat.hand.card_type"], "打出→即时资源交换"),
+        ("M.cardtype_power", "GC:延迟收益",
+         "能力牌：打出后持续生效至本场战斗结束的增益，越早打出受益回合越多",
+         ["combat.hand.card_type"], "打出→长期收益，早打优于晚打"),
+    ):
+        if kg.get_node(_mid) is None:
+            kg.add_node(Node(id=_mid, weight=0.5,
+                             label="declarative-semantic",
+                             extra_attrs={"type": "mechanism",
+                                          "cat": "character_resource",
+                                          "desc": _desc, "pre": _pre,
+                                          "eff": _eff,
+                                          "kind": "kb_supplement_v0.113"}))
+            stats["mech"] += 1
+        # 接到价值源：既表达"机制服务于哪种收益"，也避免成为孤岛。
+        # GC 端点缺失先补建（与 situation_seed 的 _gc 同构）。
+        if kg.get_node(_gc) is None:
+            kg.add_node(Node(id=_gc, weight=0.5,
+                             label="declarative-semantic",
+                             extra_attrs={"type": "strategic_concept",
+                                          "kind": "kb_bridge_seed"}))
+        if kg.get_edge(_mid, _gc, "支持") is None:
+            kg.add_edge(Edge(src=_mid, dst=_gc, relation="支持", weight=0.6,
+                             extra_attrs={"kind": "kb_supplement",
+                                          "kb_type": "serves",
+                                          "confidence": "derived"}))
+            stats["rel"] += 1
     return stats
 
 
@@ -128,6 +177,18 @@ def instantiate_card(kg, parsed, name):
         kg.add_node(Node(id=cid, weight=0.5, label="declarative-semantic",
                          extra_attrs={"type": "card_instance",
                                       "kind": "kb"}))
+    # 牌型节点（2026-11-23）：card_type 作为卡牌的一维语义写进图谱——
+    # "这张牌属于能力/技能/攻击牌"是稳定事实，与规则文本的效果边并存。
+    # 用"是"关系连到类型机制节点，让能力牌的长期收益信号能随情境扩散
+    # 回流到卡节点；幂等（get_edge 存在即跳过）。
+    _ctype = str(parsed.get("type") or "").lower()
+    _tmech = {"attack": "M.cardtype_attack", "skill": "M.cardtype_skill",
+              "power": "M.cardtype_power"}.get(_ctype)
+    if _tmech and kg.get_node(_tmech) is not None \
+            and kg.get_edge(cid, _tmech, "是") is None:
+        kg.add_edge(Edge(src=cid, dst=_tmech, relation="是", weight=0.6,
+                         extra_attrs={"kind": "card_type",
+                                      "card_type": _ctype}))
     # 重解析=原地更新参数，不删重建（K3b 实锤：删后同节点对会被
     # "使用"占位拒绝重建，效果边净丢失）
     for eff in parsed["effects"]:
@@ -283,6 +344,22 @@ def situation_seed(kg, snap):
         seeds.append(("V.player.hp", 3.0, "生命告急"))
     if snap.get("energy", 3) <= 1 and kg.get_node("M.energy"):
         seeds.append(("M.energy", 2.4, "能量稀缺→成本敏感"))
+    # 愚者双资源（v0.113.0+，其余角色字段为空/0 时整段不触发）：
+    # 箭矢尚可用→射击牌价值在场；箭矢耗尽只剩 away→边际价值回落。
+    # 旋律已起（≥1 种）→组合补齐价值在场，鼓励打出不同标签。
+    _arrows = snap.get("arrows") or []
+    if _arrows:
+        av = [a for a in _arrows if a.get("available")]
+        if av and kg.get_node("M.arrow"):
+            seeds.append(("M.arrow", min(2.8, 1.2 + 0.5 * len(av)),
+                          f"愚者{len(av)}支箭矢可用→射击牌价值在场"))
+        elif not av and kg.get_node("M.arrow"):
+            seeds.append(("M.arrow", 0.3, "箭矢全已射出→射击牌边际价值回落"))
+    _mel = snap.get("melody") or {}
+    _mn = int(_mel.get("melodies_this_turn") or 0)
+    if _mn and kg.get_node("M.melody"):
+        seeds.append(("M.melody", min(2.6, 1.0 + 0.6 * _mn),
+                      f"本回合已触发{_mn}种旋律→组合补齐价值在场"))
     vuln_targets = [e for e in enemies if (e.get("status") or {}).get("脆弱")]
     if vuln_targets and kg.get_node("M.vulnerable"):
         seeds.append(("M.vulnerable", 2.4, "敌已易伤→放大收益在场"))
@@ -736,6 +813,20 @@ def decide_graph(kg, eng, snap, legal_actions, card_index):
             # 0.45=17%、0.70=17% 但边权提前饱和）→ 取 0.45
             exp_gain = float(os.environ.get("STS2_EXP_GAIN", "0.45"))
             flows[oid] = flows.get(oid, 0.0) + 0.04 + 0.06 * calib                 + exp_gain * float(cn.activation or 0.0)
+            # 能力牌（card_type=power）：持续整场的增益，越早打受益回合
+            # 越多。从"延迟收益"价值源给一条支持边，权重随回合数衰减——
+            # 早回合想打出、 late 回合不再硬塞。牌型由 /state 的客观字段
+            # 给出，不是猜的；攻击/技能牌不享受这条边。
+            if str(eff.get("ctype") or "").lower() == "power" \
+                    and kg.get_node("GC:延迟收益"):
+                _turn = int(snap.get("turn") or 1)
+                _early = max(0.2, 1.0 - 0.15 * max(0, _turn - 1))
+                if kg.get_edge("GC:延迟收益", oid, "相关") is None:
+                    kg.add_edge(Edge(src="GC:延迟收益", dst=oid,
+                                     relation="相关", weight=0.5 * _early,
+                                     extra_attrs={"kind": "support",
+                                                  "fact": "能力牌早打长期收益"}))
+                flows[oid] = flows.get(oid, 0.0) +                     0.5 * 0.5 * _early * _se("GC:延迟收益")
     with kg._lock:
         for oid, v in flows.items():
             nn = kg.nodes.get(oid)
@@ -922,6 +1013,13 @@ def decide_shop(kg, eng, gold, hp, max_hp, items):
             dmg = int(m0.group(1)) if "伤害" in txt and m0 else 0
             if dmg:
                 f += 0.5 * min(1.0, 0.2 + dmg / 10.0) * se["GC:期望收益"]
+            # 调用方注入的构筑/角色协同 feats（2026-11-23）：与文本解析
+            # 并列写成价值源→商品边，走同一条扩散排序，不是查表加分。
+            for gname, w in (it.get("feats") or []):
+                gid = "GC:" + str(gname).replace("GC:", "")
+                if w <= 0 or kg.get_node(gid) is None:
+                    continue
+                f += 0.5 * min(1.2, float(w)) * se.get(gid, 1.0)
             price = int(it.get("price") or 0)
             iw = min(1.0, 0.2 + 0.9 * price / max(gold, 1))
             gid = "GC:机会成本"
@@ -1138,6 +1236,246 @@ def parse_features(text, hp_r=1.0):
         inhib.append(("风险", 0.5 * (1.0 - hp_r)))
         feats.append(("期望收益", 0.25))
     return feats, inhib
+
+
+def potion_features(pot, hp_r=1.0, lethal=False):
+    """用药专属特征解析（2026-11-23）：真实 /state 药水描述用的是
+    "获得N点力量/N层再生/N点格挡"这类词，通用 parse_features 只认
+    "回复N点生命"，会把力量/再生/格挡全抽成同一个"延迟收益0.3/
+    期望收益0.2"——三瓶药水同分，且打不过固定的"保留"选项，于是永远
+    不喝。这里按药效类型把效果翻成对应价值源，残血/致命时生存类自动
+    吃到你方才在 decide_choice 里被激素抬高的"生存资源"能量。
+    返回 (feats, inhib)，喂给 decide_choice——算术只写流量，排序仍归
+    图扩散（图一元纪律不变）。零 LLM 零硬阈值。"""
+    import re as _re
+    o = pot or {}
+    text = str(o.get("description") or "") + " " + str(o.get("name") or "")
+    text = _re.sub(r"res://\S+", "", text)
+    text = _re.sub(r"\[/?[a-zA-Z]+\]", "", text)   # 富文本 [blue] 等
+    feats, inhib = [], []
+    urgency = (1.4 - hp_r) + (1.0 if lethal else 0.0)  # 残血/致命放大保命价值
+    # 治疗系：回复生命 / 再生 / 治疗 —— 直接吃生存资源
+    heal = 0
+    m = _re.search(r"回复\s*(\d+)\s*点?", text)
+    if m:
+        heal = int(m.group(1))
+    if "再生" in text or "治疗" in text or heal:
+        feats.append(("生存资源", (0.35 + 0.02 * heal) * urgency))
+    # 防御系：格挡 / 护甲 / 敏捷 —— 格挡吸收来袭，生存 + 延迟兑现
+    if any(k in text for k in ("格挡", "护甲", "敏捷", "防御")):
+        feats.append(("生存资源", 0.30 * urgency))
+        feats.append(("延迟收益", 0.20))
+    # 增伤系：力量 / 造成伤害 / 易伤 / 虚弱 / 脆弱 / 强化 —— 期望收益
+    if any(k in text for k in ("力量", "伤害", "易伤", "虚弱", "脆弱",
+                               "强化", "增幅")):
+        feats.append(("期望收益", 0.35))
+    # 资源系：能量 / 抽牌 / 额外 —— 期望收益 + 机会成本
+    if any(k in text for k in ("能量", "抽", "获得", "额外")) and \
+            not any(k in text for k in ("再生", "格挡", "力量")):
+        feats.append(("期望收益", 0.30))
+        feats.append(("机会成本", 0.20))
+    if not feats:
+        feats.append(("延迟收益", 0.25))     # 未知药效=期权先验
+    return feats, inhib
+
+
+# ── 构筑协同（2026-11-23 用户"选牌要根据现有牌组构筑/机制相关"）：
+# 先读现有牌组把机制画像统计出来（这局在往哪个方向走），再让候选牌
+# 若命中同一机制就吃到额外增益——协同是"客观共现事实"，不是卡名特判。
+# 用 card_parser 抽机制（M.* id），和战斗侧同源，不另造关键词。 ──────
+# 机制 → 价值源（这张牌被现有的同类牌"放大"时，哪个价值源喊得更响）
+_SYNERGY_GC = {
+    "M.strength": "期望收益",       # 力量叠层→每张攻击牌都更值
+    "M.dexterity": "延迟收益",      # 敏捷→格挡更厚
+    "M.block": "延迟收益",          # 格挡流：加甲牌互相成型
+    "M.attack_damage": "期望收益",  # 攻击密度→削血复利
+    "M.card_draw": "机会成本",      # 过牌→能量利用率，抽牌互相喂养
+    "M.vulnerable": "期望收益",     # 易伤/脆弱→放大器
+    "M.weak": "延迟收益",
+    "M.poison": "延迟收益",         # 毒→层数复利
+    "M.exhaust": "资源保留",        # 消耗流：消耗牌互相触发
+    "M.energy": "机会成本",
+    "M.arrow": "期望收益",          # 愚者箭矢：射击牌互相喂养斩杀线
+    "M.melody": "机会成本",         # 愚者旋律：Wah/Cho/Ki 组合牌互相触发
+    "M.cardtype_attack": "期望收益",   # 攻击牌密度→削血复利
+    "M.cardtype_skill": "机会成本",    # 技能牌→即时资源/能量利用率
+    "M.cardtype_power": "延迟收益",    # 能力牌→越早打出受益越久
+}
+# 中文规则文本里的机制关键词（解析器的 M.* 抽取对未知机制会落
+# semantic_key，这里补一层关键词共现，覆盖毒/充能/灰心等流派）
+_SYNERGY_WORDS = {
+    "力量": "M.strength", "敏捷": "M.dexterity", "毒": "M.poison",
+    "中毒": "M.poison", "充能": "M.energy", "灰心": "M.energy",
+    "消耗": "M.exhaust", "抽": "M.card_draw", "护甲": "M.block",
+    "格挡": "M.block", "易伤": "M.vulnerable", "脆弱": "M.vulnerable",
+    "虚弱": "M.weak", "伤害": "M.attack_damage",
+    # 愚者（v0.113.0+）：中文卡面"发射一支箭矢"→ M.arrow；旋律牌中文名
+    # 常用"哇/呜/祈"且 card_id 带 WAH/CHO/KI → M.melody。
+    "箭矢": "M.arrow", "发射": "M.arrow", "箭": "M.arrow",
+    "Wah": "M.melody", "Cho": "M.melody", "Ki": "M.melody",
+    "哇": "M.melody", "旋律": "M.melody",
+    # 牌型（正式字段 card_type=attack/skill/power，中文标签由 card_text
+    # 注入）：攻击/技能/能力三类分开记账，构筑协同按牌型共现放大。
+    "攻击牌": "M.cardtype_attack", "技能牌": "M.cardtype_skill",
+    "能力牌": "M.cardtype_power",
+}
+
+
+def _card_mechanisms(text):
+    """一张牌文本 → 命中的机制 id 集合（parser 抽取 + 关键词兜底）。"""
+    mechs = set()
+    try:
+        from sts2_sim import card_parser as _CP
+        parsed = _CP.parse(text or "")
+        for eff in (parsed.get("effects") or []):
+            m = eff.get("mechanic")
+            if m:
+                mechs.add(m)
+    except Exception:                                  # noqa: BLE001
+        pass
+    for w, m in _SYNERGY_WORDS.items():
+        if w in (text or ""):
+            mechs.add(m)
+    # card_id 里的机制标签（愚者 WAH_TOUCH / CHO_* / KI_*）——中文规则文本
+    # 不含这些字样，只有 card_id/name 带；用大写整词匹配，避免误伤普通英文。
+    import re as _re
+    _up = (text or "").upper()
+    for tok, m in (("WAH", "M.melody"), ("CHO", "M.melody"),
+                   ("KI", "M.melody"), ("ARROW", "M.arrow"),
+                   ("SHOT", "M.arrow")):
+        if _re.search(r"(?<![A-Z])" + tok + r"(?![A-Z])", _up):
+            mechs.add(m)
+    return mechs
+
+
+def card_text(obj):
+    """一张牌/选项的可识别文本 = 规则 + 名称 + card_id + 牌型标签
+    （机制标签在 card_id 里，中文规则文本常不含）。parse_features 用
+    规则文本即可，机制画像用这个全量文本。
+
+    牌型（card_type=attack/skill/power）单独注入中文标签：它决定了
+    "这张牌是即时交换还是长期投资"——能力牌越早打收益越久，这是
+    独立于规则文本的一维语义，旧版全程丢字段导致图里分不出牌型。"""
+    o = obj or {}
+    parts = [str(o.get(k) or "") for k in (
+        "resolved_rules_text", "rules_text", "description", "name",
+        "card_id")]
+    _ct = str(o.get("card_type") or "").lower()
+    _ct_label = {"attack": "攻击牌", "skill": "技能牌",
+                 "power": "能力牌"}.get(_ct)
+    if _ct_label:
+        parts.append(_ct_label)
+    return " ".join(parts)
+
+
+def deck_profile(deck):
+    """现有牌组 → {机制id: 出现次数}。deck 是 /state 的 run.deck[]。"""
+    prof = {}
+    for c in (deck or []):
+        for m in _card_mechanisms(card_text(c)):
+            prof[m] = prof.get(m, 0) + 1
+    return prof
+
+
+def synergy_features(option_text, profile):
+    """候选牌文本 + 现有牌组画像 → 额外 feats/inhib（协同增益）。
+    机制在现有牌组里出现越多，候选同机制牌的价值增益越大（对数压缩，
+    防止十张攻击牌把一张普通攻击捧上天）。"""
+    feats = []
+    if not profile:
+        return feats, []
+    hit = {}
+    for m in _card_mechanisms(option_text):
+        n = int(profile.get(m, 0) or 0)
+        if n >= 1:
+            gc = _SYNERGY_GC.get(m)
+            if gc:
+                hit[gc] = max(hit.get(gc, 0.0),
+                              min(0.45, 0.10 + 0.10 * math.log2(1 + n)))
+    for gc, w in hit.items():
+        feats.append((gc, w))
+    return feats, []
+
+
+# ── 角色独特机制（2026-11-23 用户"要理解每个角色的独特机制"）：
+# 五个角色的招牌机制 ≠ 通用机制。角色对什么牌"天然亲近"由这张声明式
+# 画像给出（来源：游戏内 characters.json 描述 + 角色机制攻略 2026-03）。
+# 只描述"机制倾向"，不做强度排名；选角/选牌/商店都读同一份，图一元
+# 决策照旧扩散排序，画像只是把角色机制翻译成价值源种子。 ──────────
+# character_id → {核心机制词, 招牌牌组方向, 角色定位说明}
+CHARACTER_PROFILES = {
+    "IRONCLAD": {
+        "name": "铁甲战士",
+        "core": ("力量", "护甲", "格挡", "易伤", "消耗"),
+        "focus": ("期望收益", "延迟收益"),
+        "note": "叠甲+力量/易伤，燃烧之血战后续航；攻防协同、消耗流",
+    },
+    "SILENT": {
+        "name": "静默猎手",
+        "core": ("毒", "中毒", "抽", "弃牌", "虚弱"),
+        "focus": ("延迟收益", "机会成本"),
+        "note": "叠毒+弃牌循环+过牌，一回合多牌；前期脆靠闪避",
+    },
+    "REGENT": {
+        "name": "储君",
+        "core": ("灰心", "充能", "易伤", "抽", "保留"),
+        "focus": ("延迟收益", "期望收益"),
+        "note": "灰心跨回合叠加，过牌保循环成型后爆发；启动慢需保命",
+    },
+    "NECROBINDER": {
+        "name": "亡灵契约师",
+        "core": ("灾厄", "召唤", "护甲", "格挡", "消耗"),
+        "focus": ("生存资源", "延迟收益"),
+        "note": "灾厄叠层斩杀+召唤奥斯提抗伤；容错高、前期偏慢",
+    },
+    "DEFECT": {
+        "name": "故障机器人",
+        "core": ("充能", "能量", "护甲", "抽"),
+        "focus": ("机会成本", "延迟收益"),
+        "note": "能量管理+充能球体系，依赖核心卡成型",
+    },
+    # v0.113.0+ 新角色（本地 characters.json 档案未收录，来源：mod
+    # v0.19.5 /state 实测卡面 + 官方 API 文档 combat.player.arrows/melody）：
+    # 双资源流——箭矢（出牌消耗、射出后回收）+ 旋律（Wah/Cho/Ki 标签，
+    # 效果依赖本回合已打出的旋律组合）。核心牌"射击"系高伤带异常，
+    # "哇/Cho/Ki"系旋律牌喂组合。中文卡面写"发射一支箭矢/哇"，card_id
+    # 写 WAH/CHO/KI——两边都纳入 core，选牌更准。
+    "FOOL": {
+        "name": "愚者",
+        "core": ("箭矢", "发射", "射", "哇", "旋律", "Wah", "Cho", "Ki",
+                 "易伤", "虚弱", "伤害"),
+        "focus": ("期望收益", "机会成本"),
+        "note": "箭矢双资源（消耗/回收）+Wah/Cho/Ki旋律组合；射击牌高伤挂异常，旋律牌喂组合",
+    },
+}
+
+
+def character_synergy(option_text, character_id):
+    """候选牌 + 角色 id → 角色机制专属 feats。命中该角色招牌机制的牌
+    得到增益，命中的词越多越强（有界）。未知角色返回空（不臆造机制）。"""
+    prof = CHARACTER_PROFILES.get(str(character_id or "").upper())
+    if not prof:
+        return []
+    txt = option_text or ""
+    n = sum(1 for w in prof["core"] if w in txt)
+    if not n:
+        return []
+    w = min(0.35, 0.10 + 0.08 * n)
+    return [(gc, w) for gc in prof["focus"]]
+
+
+def character_of(state):
+    """从 /state 读当前角色 id（run.character_id / game_over / 选角态）。"""
+    d = state or {}
+    run = d.get("run") or {}
+    cid = (run.get("character_id") or run.get("character")
+           or d.get("character_id"))
+    if cid:
+        return cid
+    cs = d.get("character_select") or {}
+    return (cs.get("selected_character_id")
+            or next((x.get("character_id") for x in (cs.get("characters") or [])
+                     if x.get("is_selected")), None))
 
 
 def load_experience(kg, path):

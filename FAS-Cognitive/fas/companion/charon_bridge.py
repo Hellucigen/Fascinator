@@ -60,9 +60,48 @@ class CharonBridgeChannel:
         return bool(self._base and self._token)
 
     # ── HTTP 底座 ───────────────────────────────────────────
+    # 熔断（2026-11-29 性能审计）：Charon 未运行时旧实现每次投递/轮询都
+    # 干等 3s 超时（表达突发实测 2-5 条/2-4s 连续失败）。与 MC 桥同款
+    # 纪律：3 连败 → 300s 零开销跳过 + 半开探测；通道故障不反压语义不变。
+
+    _BREAK_FAILS = 3
+    _BREAK_COOLDOWN_S = 300.0
+
+    def _breaker_open(self) -> bool:
+        """True=熔断中（跳过网络尝试）。半开：到期放行一次探测。"""
+        import time as _t
+        now = _t.time()
+        st = getattr(self, "_brk", None)
+        if st is None:
+            return False
+        if st["fails"] < self._BREAK_FAILS:
+            return False
+        if now < st["until"]:
+            return True
+        st["probing"] = True          # 放行一次探测
+        return False
+
+    def _breaker_note(self, ok: bool):
+        import time as _t
+        st = getattr(self, "_brk", None)
+        if st is None:
+            st = self._brk = {"fails": 0, "until": 0.0, "probing": False}
+        if ok:
+            if st["fails"]:
+                logger.info("[charon] 桥恢复（熔断闭合）")
+            st.update(fails=0, until=0.0, probing=False)
+            return
+        st["probing"] = False
+        st["fails"] += 1
+        if st["fails"] >= self._BREAK_FAILS:
+            st["until"] = _t.time() + self._BREAK_COOLDOWN_S
+            logger.warning("[charon] 连续 %d 次失败 → 熔断 %ds（半开探测后恢复）",
+                           st["fails"], int(self._BREAK_COOLDOWN_S))
 
     def _post(self, path: str, payload: dict) -> bool:
         if not self._ensure_config():
+            return False
+        if self._breaker_open():
             return False
         req = urllib.request.Request(
             self._base.rstrip("/") + path,
@@ -72,22 +111,30 @@ class CharonBridgeChannel:
             method="POST")
         try:
             with urllib.request.urlopen(req, timeout=self._timeout) as resp:
-                return 200 <= resp.status < 300
+                ok = 200 <= resp.status < 300
+                self._breaker_note(ok)
+                return ok
         except (urllib.error.URLError, OSError) as e:
             logger.warning("[charon] %s 投递失败：%s", path, e)   # 通道故障不反压
+            self._breaker_note(False)
             return False
 
     def _get(self, path: str) -> dict | None:
         if not self._ensure_config():
+            return None
+        if self._breaker_open():
             return None
         req = urllib.request.Request(
             self._base.rstrip("/") + path,
             headers={"X-Charon-Token": self._token})
         try:
             with urllib.request.urlopen(req, timeout=self._timeout) as resp:
-                return json.loads(resp.read().decode("utf-8"))
+                data = json.loads(resp.read().decode("utf-8"))
+                self._breaker_note(True)
+                return data
         except (urllib.error.URLError, OSError, ValueError) as e:
             logger.warning("[charon] %s 读取失败：%s", path, e)
+            self._breaker_note(False)
             return None
 
     # ── ExpressionChannel ───────────────────────────────────

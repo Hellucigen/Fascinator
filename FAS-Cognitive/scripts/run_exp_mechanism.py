@@ -40,7 +40,9 @@ import collections
 import csv
 import json
 import math
+import io
 import os
+import statistics as st
 import random
 import sys
 
@@ -359,7 +361,8 @@ def run_episode(cond, seed, log):
             enr_vals.append(p_multi_topk / p_multi_graph if p_multi_graph
                             else None)
     # spearman(activation, multi_score)——从 node_rows 取 post 步激活节点
-    import statistics
+    # （statistics 已在文件头以 st 别名导入；此处原有的 `import statistics`
+    #   从未被使用，正是下方 st.* 全部 NameError 的根源，2026-11-04 删除）
     for si in POST_STEPS:
         pairs = [(r["activation"], r["multi_input_score"])
                  for r in node_rows
@@ -378,8 +381,10 @@ def run_episode(cond, seed, log):
             n = len(pairs)
             ma, mb = st.mean(ra), st.mean(rb)
             num = sum((x - ma) * (y - mb) for x, y in zip(ra, rb))
+            # 2026-11-04 修：原式写 `for y in mb`，而 mb 是 st.mean 得到的
+            # 标量 ⇒ TypeError: 'float' object is not iterable，Spearman 一算就崩。
             den = math_sqrt(sum((x - ma) ** 2 for x in ra)
-                            * sum((y - mb) ** 2 for y in mb))
+                            * sum((y - mb) ** 2 for y in rb))
             if den:
                 spear.append(round(num / den, 4))
     for r in post:

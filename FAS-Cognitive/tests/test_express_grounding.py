@@ -111,7 +111,9 @@ def test_proactive_user_prompt_has_no_mechanics_labels():
     u = cc.build_proactive_user(ci, "CTX")
     assert "激活" not in u and "言外行为" not in u and "对话行为" not in u
     assert "sharing" not in u and "assertive" not in u
-    assert "我想接着之前聊的事再说两句" in u      # goal 自然语言化
+    # 2026-11-24：goal 只给内部选材方向，不给可照抄的第一人称台词
+    assert "接着先前的话题往前走" in u
+    assert "别照抄" in u
     assert "NO_SPEAK" in u
 
 

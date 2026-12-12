@@ -1,0 +1,97 @@
+{
+ "source": "real server persistence (offline read-only)",
+ "n_tasks": 32,
+ "entities": [
+  {
+   "collaborator_id": "cb_6de8d755bc52",
+   "provider": "openai-compatible",
+   "model": "qwen3.8-flash",
+   "agent_type": "openhands",
+   "endpoint_host": "maas.qianwenaiapi.com",
+   "first_seen": 1795354519.5003796,
+   "last_seen": 1795354519.567227,
+   "behavior": {
+    "guidance_adopted_claimed": 0,
+    "guidance_adopted_verified": 0,
+    "guidance_ignored": 0,
+    "guidance_partial": 0,
+    "guidance_tasks": 0
+   },
+   "capability": {
+    "general": {
+     "attempts": 32,
+     "verified_success": 0,
+     "partial": 0,
+     "failed": 0,
+     "unresolved": 32,
+     "budget_stopped": 0,
+     "confidence": "low",
+     "unknown": true
+    }
+   },
+   "reliability": {
+    "claimed_completion": 31,
+    "verified_completion": 0,
+    "claim_evidence_gap": 31,
+    "unresolved": 32
+   },
+   "resource": {
+    "completed_n": 0,
+    "token_avg": null,
+    "token_max": null,
+    "observed_avg": 161518,
+    "observed_max": 1124175,
+    "duration_avg_s": null,
+    "budget_stopped_n": 0,
+    "unobservable_n": 0
+   },
+   "uncertainty": {
+    "sample_n": 32,
+    "evidence_count": 32,
+    "independent_verification_count": 0,
+    "conflicting_categories": [],
+    "first_updated": 1795354519.5326438,
+    "last_updated": 1795354519.567227,
+    "confidence": "low"
+   },
+   "processed_tasks": [
+    "0694626b-3712-4317-ad29-864289cc25d7",
+    "0943a60d-ddac-435a-a59f-0a85788080be",
+    "0e8fd0b7-fead-46c6-bfa5-3d9ac6fe60c0",
+    "10f9e21f-7976-44f2-81b9-aa859f0ca012",
+    "132f0bf0-7786-4ab9-b222-cb197452386b",
+    "18e4ec43-7bca-4630-85ab-8e5c611f92fe",
+    "19cb1d8d-73b0-4db7-9373-aab3a11d60ad",
+    "22bbf5c1-700d-45c2-943a-0d5aad5fba8a",
+    "2edf0d93-b09f-49df-b49c-6e848a97e865",
+    "315d367b-5568-4251-93d3-a4adb7f5a714",
+    "4e315c95-77c8-492a-af05-7fbe821dbf02",
+    "519af2cf-7448-4c74-8787-47f7a1be7915",
+    "521ef66d-5f65-4df7-bfcf-298590072a10",
+    "558d776b-54bf-4a35-a8c8-06368882bdc0",
+    "592670a6-3b4f-46e4-8acd-b231e3022255",
+    "5bcb929b-275b-49cb-a627-7b7d53a51d89",
+    "602a5b1f-0439-4b00-b49a-5f2a983984d5",
+    "7369d1a8-e627-4a5b-bd72-aae112fa494f",
+    "76702d7c-49af-4f45-bb79-804f5fd9f908",
+    "83158b02-e5fc-4db5-af7a-dd74d1ddcd9f",
+    "8a0c14ea-056e-4c12-9606-200353490484",
+    "8bfab96a-2a97-4aa2-b567-a65e9de36b51",
+    "961a6d68-653b-453f-8e19-61c0bc60b4cb",
+    "98d6974f-a9eb-47ba-b7ea-76b48b0ff023",
+    "b2690e71-f211-4abd-926f-e1c44399a9ba",
+    "bb527d03-727d-41e8-b23d-d2189efa419c",
+    "c939ad2b-c7b5-4208-b462-ad48b9c7314e",
+    "d247250a-73e0-4904-92f4-83fe3027c4db",
+    "e28a6312-a372-4aa5-b56f-274ea9d60a3f",
+    "e664642a-b68d-458d-b69c-29ab42d2d1ce",
+    "f801d7e1-ddc2-477f-87f3-ef3ae6bb5bde",
+    "fc424b2a-3beb-44fc-9dc3-80155820e9d0"
+   ]
+  }
+ ],
+ "total_verified_success": 0,
+ "sufficient_for_meaningful_treatment": false,
+ "assessment": "真实画像存在（qwen3.8-flash），但独立核验成功样本为 0——Treatment 只能提供'历史样本不足→加强独立核验'的保守指导，无法验证'高置信画像减少噪音'路径。如实记录：画像不足以产生有意义的 Treatment 差异，真实 A/B 的主要价值在于链路验证而非画像效用结论。",
+ "timestamp": 1795354519.5692184
+}

@@ -136,7 +136,18 @@ kg2.add_edge(Edge(src="Self", dst="杀戮尖塔", relation="喜欢",
                   weight=0.85))
 c1 = {"config": dict(C.DEFAULT_CONFIG), "kg": kg2, "engine": None}
 a1 = ACT._sts2_appeal(c1, {})
-check("S3a 偏好边权重↑ → appeal↑", a1 > a0 > 0, (a0, a1))
+# 2026-11-24 因果修正：偏好边只作封顶弱锚，高偏好不再驱动欲望。
+# 之前断言 a1>a0（越喜欢越想玩）——正是被否定的成瘾模型。
+check("S3a 偏好边高不再推高欲望（玩得多≠更喜欢）", a1 == a0 > 0, (a0, a1))
+# 真正驱动欲望的是念头水位：水位高 → appeal 高
+kg3 = KnowledgeGraph()
+kg3.add_node(Node(id="杀戮尖塔", weight=0.5, label="declarative-semantic",
+                  extra_attrs={"type": "concept",
+                               "interest": {"level": 0.9, "acted_count": 1}}))
+c3 = {"config": dict(C.DEFAULT_CONFIG), "kg": kg3, "engine": None}
+a_hot = ACT._sts2_appeal(c3, {"sts2": {"plays_today": 0}})
+check("S3a2 念头水位高 → appeal↑（水位才是主引擎）", a_hot > a0,
+      (a0, a_hot))
 import time as _t
 st_hot = {"sts2": {"last_ts": _t.time(), "plays_today": 3,
                    "day": _t.strftime("%Y%m%d")}}
@@ -144,6 +155,17 @@ check("S3b 刚玩过/当天玩多 → 明显衰减",
       ACT._sts2_appeal(c1, st_hot) < a1 * 0.3)
 
 # ── S4 胜利结算：期望/RPE/偏好/时间轴/幂等 ─────────────────
+# 2026-11-15 P5：beat 路径过 事实观察器+在场探针（10-18 抢控事故的
+# 生产语义）——本机有人正在用电脑时她正确让位（user_playing），测试
+# 需确定性桩。S9 单元闸测真实探针，届时恢复。
+import pc_autonomy as _PA4                              # noqa: E402
+_PA4_real = (_PA4.user_present, _PA4.foreground_title,
+             _PA4.steam_games_running, _PA4.window_exists)
+_PA4.user_present = lambda pa: False
+_PA4.foreground_title = lambda: ""
+_PA4.steam_games_running = lambda pa, exclude=None: []
+_PA4.window_exists = lambda t: False   # 真机此刻可能真开着游戏窗口——
+                                       # 测试测的是启动闸不是窗口探测
 from internal_state import InternalState                 # noqa: E402
 from reward import RewardSystem                          # noqa: E402
 st = InternalState(kg=None, config={}, data_dir=tempfile.mkdtemp())
@@ -161,7 +183,8 @@ check("S4b 结算走通用 reward（期望建立）",
 exp_first = rs.is_state.expectation("play_sts2@杀戮尖塔")
 prefs = [(e.weight, e.dst) for e in ctxw["kg"].edges
          if e.relation == "喜欢"]
-check("S4c 超预期胜利 → 偏好边生成/上调", bool(prefs), prefs)
+# 2026-11-24：胜利不再生成/上调偏好边——"玩"不是"更喜欢"的证据
+check("S4c 胜利不再生成/上调偏好边（玩得多≠更喜欢）", not prefs, prefs)
 check("S4d 时间轴可追溯一条", tl and
       tl[-1]["content"].get("result") == "victory", tl[-1:])
 w_after = exp_first
@@ -170,13 +193,17 @@ tr_dup = ScriptedTransport([gameover_state(victory=True, floor=30)],
                            health_ok=True)
 ctxd = mk_ctx(tr_dup, reward=rs, timeline=tl)
 ctxd["kg"] = ctxw["kg"]
+# 事实观察器签名对齐：transport 两拍间 combat→GAME_OVER 是"局面动了"
+# （=有人在玩的硬证据，10-18 观察器语义）——测试场景是"同一 run 重复
+# 读取"，需把基线钉到 GAME_OVER 签名（局面没动）。
+state.setdefault("sts2", {})["last_sig"] = "GAME_OVER|None|None"
 res2 = ACT.sts2_beat(ctxd, state)          # 同 state → last_settled_run 命中
 check("S4e 同一 run 结果重复读取不再计证据",
       res2.get("settled") is False and
       rs.is_state.expectation("play_sts2@杀戮尖塔") == w_after,
       (res2, w_after))
-# 满期望后再胜：RPE≈0 → 偏好边几乎不动（B4.1 符合预期的胜利不满意）
-prefs_w = [e.weight for e in ctxw["kg"].edges if e.relation == "喜欢"][0]
+# 满期望后再胜：RPE≈0（B4.1 符合预期的胜利不满意）
+# 2026-11-24：偏好边已不再由游玩生成，这段只验期望收敛，不再读偏好边权重
 for _ in range(25):
     rs.release([__import__("reward").new_event(
         source="self", outcome="goal_success", valence=1.0,
@@ -309,6 +336,9 @@ ok_c, _ = ACT.sts2_available(ctx9b)
 check("S8f 退避期满 → 恢复候选（指数退避不是永久禁令）", ok_c)
 ACT.reset_state_for_test(None)
 
+(_PA4.user_present, _PA4.foreground_title, _PA4.steam_games_running,
+ _PA4.window_exists) = _PA4_real          # S9 单元闸测真实探针
+
 # ── S9 pc_autonomy 单元闸 ──────────────────────────────────
 import pc_autonomy as PA                                   # noqa: E402
 cfg_att = dict(C.DEFAULT_CONFIG["pc_autonomy"],
@@ -383,7 +413,12 @@ check("S10f 无关话语零副作用",
 ACT.reset_state_for_test(None)
 
 # ── S11 attended 强制后台（2026-10-16 语义） ───────────────
+# S11 的 beat 也过在场/窗口探针——重新打确定性桩（S9 已恢复真探针）。
 import pc_autonomy as _PA                               # noqa: E402
+_PA.user_present = lambda pa: False
+_PA.foreground_title = lambda: ""
+_PA.steam_games_running = lambda pa, exclude=None: []
+_PA.window_exists = lambda t: False
 _min_calls = []
 _orig_min = _PA.minimize_window
 _PA.minimize_window = lambda title, **kw: _min_calls.append(title) or True

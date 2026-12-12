@@ -216,8 +216,15 @@ if config.get("companion_charon_enabled", False):
         from fas.companion.charon_bridge import JournalingChannel
         _ch = build_charon_channel(config)
         if _ch is not None:
-            # JournalingChannel：主动/提问话语除弹泡外另记一条 Charon 便签
-            charon_channels = [JournalingChannel(_ch)]
+            # JournalingChannel：主动/提问话语除弹泡外另记一条 Charon 便签。
+            # P5.21 I3 修正（2026-11-05 实锤）：Charon UI 把便签当第二条
+            # 消息渲染——同一条话双弹两份（20:59:20/22，第二份还被展平
+            # 截断），用户可见的直接噪音。便签的原始目的（气泡错过后可查）
+            # 由本地 chat_log 完全覆盖，故默认关闭；开关 True=恢复留痕。
+            if bool(config.get("charon_journal_enabled", False)):
+                charon_channels = [JournalingChannel(_ch)]
+            else:
+                charon_channels = [_ch]
     except Exception as _e:                          # noqa: BLE001
         logger.warning("[Charon] 下行通道构造失败：%r", _e)
 
@@ -240,6 +247,30 @@ def _charon_inbox_digest(inbox: dict) -> str:
     if nt:
         parts.append("最近笔记："
                      + "；".join(str(x.get("title", ""))[:40] for x in nt[:5]))
+    # v0.3 感知扩容（Charon /api/inbox 已并入跨模块聚合）——同样只是清单，
+    # 证据边界由末尾那句统一兜底。
+    asg = inbox.get("assignments_next") or []
+    if asg:
+        parts.append("作业截止%d项：" % (inbox.get("assignments_48h") or len(asg))
+                     + "；".join("%s(%s)" % (str(x.get("title", ""))[:24],
+                                            str(x.get("course") or ""))
+                                 for x in asg[:3]))
+    gp = inbox.get("gp_recent") or []
+    if gp:
+        parts.append("企划档案最近："
+                     + "；".join(str(x.get("title", ""))[:30] for x in gp[:4]))
+    dr = inbox.get("drafts_pending")
+    if dr:
+        parts.append("设计工坊待审草稿%d条" % dr)
+    pp = inbox.get("papers_todo")
+    if pp:
+        parts.append("待读论文%d篇(在读%d)" % (pp, inbox.get("papers_reading", 0)))
+    gw = inbox.get("games_week_seconds")
+    if gw:
+        parts.append("近7天应用时长%.1f小时" % (gw / 3600.0))
+    ed = inbox.get("edge_total")
+    if ed:
+        parts.append("浏览归档%d条" % ed)
     if parts:
         # 证据边界（2026-10-11 诊断实验）：清单共现 ≠ 用户正在操作。
         # 不加这句，模型会把标题清单虚构成"同时开着几摊/来回切换"
@@ -937,6 +968,35 @@ def _execution_write_denied(data) -> str:
     return ""
 
 
+# ── 管理写授权（2026-11-12 D 层同源，外部写面分级 P0）──────────
+# 管理性/破坏性端点（W5 清账、pack 增删、自主模式直调）复用 api token
+# 体系：X-Config-Token header 必须匹配 _resolved_api_token()。fail-closed：
+# token 未配置=管理写一律拒绝。审计走 config_security 事件。
+def _admin_guard(endpoint: str):
+    """管理写守卫。返回 None=通过；返回 response=拒绝（含审计）。
+    纯授权判定依赖 _resolved_api_token（api token 三级源）。"""
+    expected = _resolved_api_token()
+    provided = (request.headers.get("X-Config-Token") or "")
+    ok = bool(expected) and bool(provided) and         __import__("hmac").compare_digest(provided.encode("utf-8"),
+                                          expected.encode("utf-8"))
+    try:
+        fas_log.get_logger(fas_log.INPUT).info(
+            "config_security", "admin_write",
+            endpoint=endpoint, source=request.remote_addr or "?",
+            auth=("token-ok" if ok else
+                  ("missing" if not provided else "mismatch")),
+            success=bool(ok))
+    except Exception:                        # noqa: BLE001
+        pass
+    if not ok:
+        logger.warning("[Security] 管理写被拒（%s）: %s | 来源 %s",
+                       "token未配置" if not expected else "令牌不匹配",
+                       endpoint, request.remote_addr or "?")
+        return jsonify({"error": "该操作为管理操作，需要授权令牌"
+                        "（header: X-Config-Token）"}), 403
+    return None
+
+
 # ── API 访问守卫（§18.2 #19，2026-09-22）──
 # 两道独立防线，判定逻辑全在 api_guard.py（纯函数，单测不启 Flask）：
 #   1. Origin/Referer 核验：**常开**。恶意网页以 127.0.0.1 为"同源"
@@ -951,21 +1011,15 @@ _API_TOKEN_PATH = os.path.join("data", "api_token.json")
 
 
 def _resolved_api_token() -> str:
-    """解析优先级：运行时 config（可热更新）> FAS_API_TOKEN > token 文件。"""
+    """解析优先级：运行时 config（可热更新）> FAS_API_TOKEN > token 文件。
+    逻辑本体在 config_store.resolve_api_token（纯函数，三级优先级/回退/
+    异常行为有独立测试——2026-11-19 P0.2 抽取）。"""
+    from config_store import resolve_api_token as _rat
     try:
-        t = str(config.get("api_token") or "").strip()
-    except Exception as _ce:
-        logger.warning(f"[Security] api_token 读取失败(回落空 token): {_ce}")
-        t = ""
-    if t:
-        return t
-    t = (os.environ.get("FAS_API_TOKEN") or "").strip()
-    if t:
-        return t
-    try:
-        with open(_API_TOKEN_PATH, "r", encoding="utf-8") as f:
-            return str(_json.load(f).get("token") or "").strip()
-    except Exception:
+        return _rat(config, os.environ.get("FAS_API_TOKEN") or "",
+                    _API_TOKEN_PATH)
+    except Exception as _e:
+        logger.warning(f"[Security] api_token 解析异常(回落空): {_e}")
         return ""
 
 
@@ -1104,11 +1158,19 @@ if os.path.exists(_runtime_backup):
                     kg.nodes[nid].label = node.label
                 if hasattr(node, 'weight') and node.weight != 0.5:
                     kg.nodes[nid].weight = node.weight
+        # 2026-11-29 生产恢复发现（第二阶段）：旧实现对每条边做
+        # any(... for e in kg.edges) 全边线性去重 → O(E²)。图谱膨胀到
+        # 19.4 万边后单次启动需 ~3.8e10 次比较（实测主线程卡此 >12 分钟
+        # 仍未完成，cc/保存器/Flask 全部未起——启动即卡死的直接原因）。
+        # 改为三元组集合去重：与线性 any() 逐边等价（同一 (src,dst,rel)
+        # 判定、顺序保持、双端点在图中才追加），O(E) 完成。
+        _seen_triples = {(e.src, e.dst, e.relation) for e in kg.edges}
         for edge in saved_kg.edges:
             if edge.src in kg.nodes and edge.dst in kg.nodes:
-                exists = any(e.src == edge.src and e.dst == edge.dst and e.relation == edge.relation for e in kg.edges)
-                if not exists:
+                if (edge.src, edge.dst, edge.relation) not in _seen_triples:
                     kg.edges.append(edge)
+                    _seen_triples.add((edge.src, edge.dst, edge.relation))
+        del _seen_triples
         logger.info(f"[System] 已加载运行时持久化 ({len(saved_kg.nodes)} nodes)")
     except Exception as e:
         logger.warning(f"[System] 加载运行时备份失败: {e}")
@@ -1664,6 +1726,12 @@ disposition_store = DispositionStore(kg, config)
 class _QQProactiveMirror:
     id = "qq-proactive-mirror"
 
+    def __init__(self):
+        # 最近一次镜像投递的真实回执（诚实记账 2026-12-10）：
+        # cc._express 收集后写进 CI.extra_attrs.delivery_mirrors，
+        # note_delivery 据此把"QQ 没收到"如实记账，不再恒报成功。
+        self.last_result = None
+
     def deliver(self, utt):
         try:
             # 投递边界（2026-10-23 取证修复）：只镜像主动话语。回合回答
@@ -1671,19 +1739,25 @@ class _QQProactiveMirror:
             # 进 QQ；QQ 回合的回答走通道回复路径，不经这里（防双发）。
             from qq_channel import mirror_should_deliver
             if not mirror_should_deliver(getattr(utt, "origin", "")):
-                return True
+                return True          # 非本通道职责，不算本通道投递失败
             hub = globals().get("channel_hub")
             if hub is not None:
                 r = hub.send_text("qq", str(getattr(utt, "text", "") or ""))
+                self.last_result = dict(r or {})
                 _reason = str(r.get("reason") or "")
                 # 封存态（通道停用/不可用）与节流一样静默跳过，不刷日志
                 if not r.get("ok") and _reason not in ("throttled",
                                                         "channel_disabled",
                                                         "channel_unavailable"):
                     logger.info("[QQ镜像] 主动话语未送达: %s", r.get("detail"))
+                # 真实回执向上返回；cc._express 忽略返回值→Charon 主通道
+                # 投递判定不受影响（保留 2026-10-23 的通道隔离语义）。
+                return bool(r.get("ok"))
         except Exception as _me:                   # noqa: BLE001
             logger.debug("[QQ镜像] 异常（忽略）: %r", _me)
-        return True
+            self.last_result = {"ok": False, "reason": "mirror_error",
+                                "detail": str(_me)[:120]}
+        return False                               # 异常=未送达，不假报成功
 
 
 if charon_channels:
@@ -1695,15 +1769,22 @@ else:
 from continuous_cognition import ContinuousCognition
 cc = ContinuousCognition(kg, engine, cog_language, buffer, config,
                          chat_log=get_chat_log(), channels=charon_channels)
-cc._save_fn = lambda: globals().get("_save") is not None and _save(force=True)
+# P0-2（2026-11-29 性能审计）：认知线程的保存改为非阻塞投递——不再在
+# cc 线程同步等待整份 185MB 写完（旧 force+wait 使 57/67 保存窗口认知
+# 脉冲零启动，P95 226s）。折衷：图谱变更落盘窗口 ≤30s（节流+合并），
+# 崩溃最多丢最近 30s 的图变更；换回认知心跳不再被磁盘写冻结。
+cc._save_fn = lambda: globals().get("_save") is not None and _save()
 # 被动回合共用同一套经历/归因判据（P5.13）：主动可以整条弃权，回答只能
 # 逐句摘除无据句。注入式而非 import——认知核不依赖语言层，测试不注入即不启用。
 nlp.grounding_filter = cc.strip_ungrounded_sentences
-# P0-3 机器生命：用户打字挂起 provider（qq 通道持有 typing 状态与超时）
-try:
-    cc.user_typing_provider = qq_channel.user_typing_active
-except Exception:
-    pass
+# POC3-13：认识论标注旁路（双开关默认关；同款注入式惯例，见 epistemic_annotate 模块）。
+nlp.epistemic_annotate = cc.epistemic_annotate
+nlp.epistemic_repair_output = cc.epistemic_repair_output
+# P0-3 机器生命：用户打字挂起 provider（qq 通道持有 typing 状态与超时）。
+# P5.34 审计修复：此挂接原在 1735 行（qq_channel 于 2532 行才定义）——
+# NameError 被裸 except 吞掉，provider 自上线从未生效（pyflakes 抓到的
+# undefined name）。挂接移至 qq_channel 装配之后（见 2546 行附近的
+# _wire_typing_provider）；消费端已有缺失防御，挂接前后行为连续。
 cc.start()
 
 # Charon 工作区感知轮询（daemon；壳不在时静默空转）
@@ -1766,14 +1847,14 @@ try:
         """activities 选择器的心跳上下文：全部读自既有认知状态
         （curiosity 引擎/图谱 topk/偏好边/缺口=chat_log+账本现算），
         无新增数据库。"""
-        from living_loop import real_knowledge_gap, ActivityLedger
+        from living_loop import real_knowledge_gap, shared_activity_ledger
         _dd = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
         try:
             _entries = _json.load(open(os.path.join(_dd, "chat_log.json"),
                                        encoding="utf-8"))
         except (OSError, ValueError):
             _entries = []
-        _led = ActivityLedger(os.path.join(_dd, "living_ledger.json"))
+        _led = shared_activity_ledger(os.path.join(_dd, "living_ledger.json"))
         _acted = set()
         for a in _led.activities.values():
             for k in (a.get("concept"), a.get("topic")):
@@ -1788,6 +1869,8 @@ try:
                 "has_gaps": bool(_gaps),
                 "gaps": _gaps,               # 完整缺口（新鲜度连续竞争用）
                 "nlp": nlp,                  # 知识内化：正文→断言抽取
+                "emb_fn": lambda: (emb_mgr if emb_mgr.ready() else None),
+                                             # 知识治理：语义查重/最近邻挂钩
                 "buffer": buffer,            # 长期记忆登记（内化后提升）
                 # 延迟绑定：daemon 首拍可能跑在模块加载完成之前，
                 # 函数名必须调用期解析（10:50 NameError 实锤）
@@ -1795,7 +1878,11 @@ try:
                     lambda *a, **k: _auto_consolidate_curiosity_knowledge(
                         *a, **k),
                 "fuzzy_match": lambda q: _fuzzy_match_node(q),
-                "save_fn": lambda: _save(force=True),
+                # 2026-11-20 部署观察实锤：直接引用在 daemon 首拍（早于
+                # 模块加载完成）抛 NameError——"每拍 tick 异常（忽略）"，
+                # 语义查重静默失效。与邻居同款延迟绑定。
+                "semantic_match": lambda q: _semantic_match_concept(q),
+                "save_fn": lambda: _save(),   # P0-2：living 线程同款非阻塞投递
                 # STS2 活动结算用（2026-10-16 生活整合）：同样延迟绑定，
                 # 函数名调用期解析——活动 daemon 可能先于这两个对象存在
                 "reward_fn": lambda: globals().get("reward_system"),
@@ -2376,6 +2463,12 @@ try:
     _clock_init(kg, engine, timeline=timeline)
 except Exception as _cke:
     logger.debug(f"[Time] 初始时钟更新跳过: {_cke}")
+# 祝福（通用社交意图，2026-11-23）：装配期播种配置场合事实节点；CC 时钟块每拍判定。
+try:
+    from birthday_blessing import ensure_nodes as _bl_seed
+    _bl_seed(kg, config)
+except Exception as _ble:
+    logger.debug(f"[Blessing] 节点播种跳过: {_ble}")
 logger.info("[Experience] 经验时间轴已装配（事件级、去重合并、跨来源统一）")
 
 # ── Action 节点系统（具身改造 2026-09）──────────────────────────
@@ -2501,6 +2594,20 @@ channel_hub.register(minecraft_chat)
 from qq_channel import QQChannel
 qq_channel = QQChannel(config)
 channel_hub.register(qq_channel)
+# QQ 动作能力节点（actions/qq_actions.py，2026-11-09）：每个动作=图谱上接 Self
+# 的 infrastructure 节点，状态 developing/missing（未 acquired，账本可证伪）。
+# 注册失败不阻断启动——注册不上=能力未获得，与"从未接入"同义。
+try:
+    from actions.qq_actions import ensure_qq_action_capabilities
+    ensure_qq_action_capabilities()
+except Exception as _qq_act_e:
+    logger.warning(f"[qq_actions] 能力节点注册失败（不阻断启动）: {_qq_act_e}")
+# P0-3 机器生命：用户打字挂起 provider（P5.34 审计修复——原挂接点在
+# cc 启动序列，早于本定义，NameError 被裸 except 吞掉导致从未生效）。
+try:
+    cc.user_typing_provider = qq_channel.user_typing_active
+except Exception:
+    pass
 # B5/§5：具身发言口接通道统一出口（清洗+节流+诚实回执都在这一个点）。
 # 注入在注册之后：_communicate 经 channel_hub 查 minecraft_chat。
 mc_embodiment.channel_hub = channel_hub
@@ -3036,6 +3143,14 @@ try:
     cap_registry.sync_all_to_graph()
 except Exception as _crs:
     logger.debug(f"[CapabilityRegistry] 图同步跳过: {_crs}")
+# QQ 动作能力节点充实（2026-11-10）：给 能力_* 图节点补动作结构属性
+# （action_id/risk/cooldown/endpoint/params_doc/executor）——能力节点携带
+# 可执行语义而不只是文字描述。失败不阻断（能力缺属性≠能力消失）。
+try:
+    from actions.qq_actions import sync_qq_capabilities_to_graph
+    sync_qq_capabilities_to_graph(kg, cap_registry)
+except Exception as _qqs:
+    logger.debug(f"[qq_actions] 图充实跳过: {_qqs}")
 # P5.17 S1a：主体属性根事实（has_physical_body=impossible 等），幂等
 try:
     cap_registry.ensure_self_attributes()
@@ -3223,6 +3338,33 @@ def _inject_ear_result_to_graph(kg: KnowledgeGraph, ear_result: dict):
         if sound_name and sound_name not in kg.nodes:
             kg.add_node(Node(id=sound_name, weight=0.3, label="declarative-semantic",
                               extra_attrs={"category": "sound_class", "count": sound_info.get("count", 0)}))
+
+
+def _semantic_match_concept(name: str):
+    """语义级查重（2026-11-11 知识治理）：_fuzzy_match_node 是字符串级
+    （完全/别名/边界），同指变体（"Claude Fable 5.2" vs 已有"Claude
+    Fable"）会各建各的——节点膨胀与"体验 83%/17% 覆盖错配"的根因之一。
+    本闭包用 embedding 在**语义空间**找 sim≥0.88 的已有概念；排除身份
+    枢纽与过短名；emb 未就绪/查不到 → None（退回原行为，绝不误并）。"""
+    try:
+        q = str(name or "").strip()
+        if len(q) < 2 or emb_mgr is None or not emb_mgr.ready():
+            return None
+        try:
+            from graph_expansion import PROTECTED_IDS as _PI
+        except Exception:                         # noqa: BLE001
+            _PI = set()
+        for h in emb_mgr.search(q, top_k=3, min_similarity=0.88):
+            nid = str(h.get("node_id") or "")
+            if not nid or nid == q or len(nid) < 2 or nid in _PI:
+                continue
+            n = kg.nodes.get(nid)
+            if n is None or getattr(n, "graph_space", "") != "semantic":
+                continue
+            return nid
+    except Exception:                             # noqa: BLE001
+        return None
+    return None
 
 
 def _fuzzy_match_node(query_name: str) -> str:
@@ -3448,7 +3590,7 @@ from self_model import _detect_teaching_intent
 def _auto_consolidate_curiosity_knowledge(
     kg: KnowledgeGraph, memory_draft: dict, buffer, original_text: str,
     source: str = "curiosity_auto", w_scale: float = 1.0,
-    teaching_intent: bool = False
+    teaching_intent: bool = False, semantic_match=None
 ) -> dict:
     """好奇心驱动的自动知识沉淀。
 
@@ -3462,6 +3604,8 @@ def _auto_consolidate_curiosity_knowledge(
         return None
 
     added = {"nodes": 0, "edges": 0}
+    made_new = []
+    _batch_eps = set()
     assertion_type = memory_draft.get("assertion_type", "semantic")
     default_label = (
         "declarative-episodic" if assertion_type == "episodic"
@@ -3478,12 +3622,26 @@ def _auto_consolidate_curiosity_knowledge(
         if _merged != nid:
             logger.info(f"[CuriosityAuto] 名称归并: '{nid}' → '{_merged}'")
         nid = _merged
+        if nid not in kg.nodes and semantic_match is not None:
+            # 语义级归并（2026-11-11）：字符串档未命中，embedding 档再
+            # 认一次亲——命中已有概念=同一事物换了说法，不新建。
+            try:
+                _sm = semantic_match(nid)
+            except Exception:                     # noqa: BLE001
+                _sm = None
+            if _sm and str(_sm) in kg.nodes:
+                logger.info(f"[CuriosityAuto] 语义归并: '{nid}' → '{_sm}'")
+                nid = str(_sm)
         if nid in kg.nodes:
             # 重复观察到同一概念=跨情景证据（2026-10-30）：轻推置信度并
             # touch，不重复建节点；不做无证据的权重跃升。
+            # 2026-11-11 治理：投票只认**独立来源**（srcs 集合）——同源
+            # 重复观察（self_search 反复搜到同条新闻）不再叠 conf，
+            # 杜绝"一个来源刷成高可信"的假证据积累。
             _n0 = kg.nodes[nid]
             try:
-                _n0.confidence = min(0.95, float(_n0.confidence or 0.5) + 0.05)
+                import browse_memory as _BMs
+                _BMs.bump_src_vote(kg, nid, source)
                 _n0.touch()
             except Exception:
                 pass
@@ -3496,6 +3654,9 @@ def _auto_consolidate_curiosity_knowledge(
             label=kg_label, graph_space=kg_space,
             confidence=round(0.75 * w_scale, 2),
             extra_attrs={"source": source,
+                         # 独立来源账（2026-11-11）：出生即记首个来源，
+                         # 后续合并按 srcs 集合投票，同源不再涨置信
+                         "srcs": [str(source)],
                          # P5.7：出生时间戳——连续性/recency 机制按它识别
                          # 知识年龄；缺失则重启恢复与观察全数失效
                          "created": now_str(),
@@ -3512,6 +3673,7 @@ def _auto_consolidate_curiosity_knowledge(
         # 更新扩散引擎的 name→node 索引
         engine.name_to_node[nid] = kg.nodes[nid]
         added["nodes"] += 1
+        made_new.append(nid)
         logger.info(f"[CuriosityAuto] +节点: {nid} ({kg_label}/{kg_space})")
 
     for e in memory_draft.get("edges", []):
@@ -3524,6 +3686,8 @@ def _auto_consolidate_curiosity_knowledge(
         dst = _fuzzy_match_node(dst)
         if src == dst:
             continue
+        _batch_eps.add(src)
+        _batch_eps.add(dst)
         rel = str(e.get("type", e.get("relation", "关联"))).strip()
         w = float(e.get("weight", 0.6)) * w_scale     # 网页来源=打折，
         w = max(0.1, min(1.0, w))                     # 不因一次搜索强化图
@@ -3546,6 +3710,28 @@ def _auto_consolidate_curiosity_knowledge(
             continue
         added["edges"] += 1
         logger.info(f"[CuriosityAuto] +边: {src} -[{rel}]→ {dst}")
+
+    # 孤儿出生救援（2026-11-11 治理）：本批新建且**全图零边**的概念=
+    # 出生即孤立，未来几乎不可能被扩散照亮（死知识）。给它接最多 3 条
+    # 最近邻弱联想边（weight 0.22、标注"初生未验证"）——拓扑保底生存，
+    # 真伪由后续 Hebbian 共激活决定。已有任何边的不干预。
+    for _nid in made_new:
+        if _nid in _batch_eps:
+            continue
+        try:
+            if kg.get_out_edges(_nid) or kg.get_in_edges(_nid):
+                continue
+            import browse_memory as _BMx
+            _m = _BMx.rescue_orphan_births(
+                kg,
+                lambda _q: (emb_mgr.search(_q, top_k=4, min_similarity=0.45)
+                            if emb_mgr.ready() else []),
+                _nid)
+            if _m:
+                logger.info("[CuriosityAuto] 孤儿救援: %s +联想边%d",
+                            _nid, _m)
+        except Exception:                         # noqa: BLE001
+            logger.debug("[CuriosityAuto] 孤儿救援跳过", exc_info=True)
 
     # 事件框架收尾：时间锚点 + 父子事件挂接（论文 §3.2/§3.4）
     _wire_event_structure(kg, memory_draft, added, "CuriosityAuto")
@@ -3612,9 +3798,14 @@ def _apply_temp_filter(graph_dict: dict) -> dict:
 # 节流从上次成功起算，失败后窗口内可重试）。
 # =========================================================
 
-_save_cv = threading.Condition()
-_save_again = False     # 有待写请求（写盘中到达的请求也折叠到这里）
-_save_busy = False      # 写盘进行中
+# P0-2（2026-11-29 性能审计）：保存链改为 SaveCoalescer——
+#   · cc 认知线程的保存改为**非阻塞投递**（不再 force 等待整份 185MB 写完，
+#     旧实现 57/67 保存窗口认知脉冲零启动）；
+#   · 30s 节流从"整单丢弃"改为"推迟补写"（defer-not-drop）；
+#   · 写盘串行 + 请求折叠 + 原子替换语义不变；API/退出路径保留
+#     force+wait（"返回即落盘"契约）。
+from save_coalescer import SaveCoalescer
+
 _snap_last_ts = 0.0     # 图谱快照时间闸（单写入器线程持有，§18.3 P1）
 
 
@@ -3622,10 +3813,35 @@ def _write_graph_once():
     """执行一次完整落盘（写失败不更新 _last_save_time）。"""
     global _last_save_time, _snap_last_ts
     import time as _time
+    # GIL 公平化缓解（2026-11-29 性能审计）：to_dict/json.dump 的序列化是
+    # 纯 Python GIL 密集段——锁饥饿已由 P0-2 解除（kg._lock 仅持引用快照
+    # ~30ms），但保存线程与认知线程会公平分摊 GIL（各自 ~半速几秒）。
+    # 放大切换时间片（默认 5ms→20ms）让并发线程在 GIL 交接间跑更长的
+    # 连续段，显著降低保存期对认知/请求线程的延迟税；保存墙钟略增可接受
+    # （后台线程，不再有任何人等它）。
+    _prev_swi = sys.getswitchinterval()
+    try:
+        sys.setswitchinterval(0.020)
+        _write_graph_once_inner()
+    finally:
+        sys.setswitchinterval(_prev_swi)
+
+
+def _write_graph_once_inner():
+    global _last_save_time, _snap_last_ts
+    import time as _time
     try:
         logger.info("[SAVE] 正在保存图谱...")
         pack_mgr.runtime_graph = kg
-        kg.save(pack_mgr.runtime_graph_path)  # 原子替换（graph_model.save）
+        # R4 可观测性（2026-11-20）：save() 的拒绝路径（load_failed /
+        # 源文件损坏缩小平）返回 False 且不抛异常——不接返回值会把它
+        # 记成"保存完成"并刷新节流戳（失败标记为成功，E4 实锤）。
+        _save_ok = kg.save(pack_mgr.runtime_graph_path)  # 原子替换
+        if _save_ok is False:
+            logger.error(
+                "[SAVE拒绝] kg.save 返回 False——图谱保存被内部守卫拒绝，"
+                "本次不视为已保存（节流戳不刷新，30s 窗口内可重试）")
+            return False
         _last_save_time = _time.time()
         logger.info("[SAVE] 图谱保存完成")
         # 落盘成功后按时间闸留一份快照副本（§18.3 P1：缩小守卫拦骤减，
@@ -3648,44 +3864,16 @@ def _write_graph_once():
         return False
 
 
-def _save_writer_loop():
-    global _save_again, _save_busy
-    while True:
-        with _save_cv:
-            while not _save_again:
-                _save_cv.wait()
-        while True:
-            with _save_cv:
-                _save_again = False
-            _write_graph_once()
-            with _save_cv:
-                if not _save_again:
-                    _save_busy = False
-                    _save_cv.notify_all()  # 唤醒 force 等待者
-                    break
-                # 写盘期间又有请求 → 循环补写最新快照
+_save_coalescer = SaveCoalescer(
+    _write_graph_once,
+    min_interval_s=float(config.get("graph_save_min_interval_s", 30) or 30),
+    logger=logger)
 
 
 def _save(force=False):
-    global _save_again, _save_busy
-
-    import time
-
-    now = time.time()
-
-    # 每30秒最多保存一次（force=True 时无视限制）
-    if not force and now - _last_save_time < 30:
-        return
-
-    with _save_cv:
-        _save_again = True
-        if not _save_busy:
-            # 预占 busy：并发 force 等待者据此阻塞到本轮写完
-            _save_busy = True
-        _save_cv.notify()
-        if force:
-            while _save_again or _save_busy:
-                _save_cv.wait()
+    """投递一次图谱保存。默认非阻塞（cc/活动线程用）；API/退出路径用
+    _save(force=True)（仍阻塞到写完，"返回即落盘"契约保留）。"""
+    _save_coalescer.enqueue(force=force, wait=bool(force))
 
 
 def _start_save_writer():
@@ -3704,9 +3892,8 @@ def _start_save_writer():
                         logger.warning(f"[SAVE] 残留临时文件清理失败(将留到下次): {_oe}")
     except Exception:
         logger.exception("[SAVE] 临时文件清理失败")
-    _save_thread = threading.Thread(target=_save_writer_loop,
-                                    daemon=True, name="graph-save-writer")
-    _save_thread.start()
+    _save_coalescer.start()
+    _save_thread = _save_coalescer._thread
 
 
 _BOOT_REJECTED = False
@@ -3723,6 +3910,11 @@ def _flush_save_at_exit():
     except Exception as e:
         # §14：图谱落盘失败=状态同步丢失，退出前必须留痕（不许静默）
         logger.warning("[shutdown] 图谱落盘失败，最后修改可能丢失: %s", e)
+    # P0-3：向量缓存后台化后的退出冲洗（后台 writer 可能还有脏位）
+    try:
+        emb_mgr.flush_wait()
+    except Exception as e:
+        logger.warning("[shutdown] 向量缓存落盘失败（图仍为真源，可重建）: %s", e)
     # 内驱场状态（张力/驱动/网络/调制）关机强制落盘——平时靠每 24 拍
     # 自动存，SIGTERM/崩溃会丢最后一段；下次启动继承（2026-09-25 用户
     # 指令：驱动能量是持续变量，关机不清零）。
@@ -4192,6 +4384,9 @@ def delete_edge():
 
 @app.route("/api/activate/reset", methods=["POST"])
 def activate_reset():
+    _g = _admin_guard("/api/activate/reset")
+    if _g is not None:
+        return _g
     """专用激活重置端点 — 强制清空所有节点/边激活值并停止自动扩散。"""
     try:
         # 停止自动扩散（防止重置后立即重新激活）
@@ -4521,9 +4716,15 @@ def process_nlp():
             sender_kind=_sender_kind, mentioned=_mentioned,
             text=fas_log.text(text), text_len=len(text))
         # 对话热度标记：真人用户开口→热对话窗口内主动表达静默（见 cc 的
-        # proactive_hot_gap_s 闸）。other/self/空发送者不算（不给她"用户还在"的假象）。
-        if (_sender_kind not in ("other", "self") and not _sender.startswith("38237")
-                and not is_test):
+        # proactive_hot_gap_s 闸）。2026-11-11 实修：QQ 来话的 sender_kind
+        # 统一是 "other"（892755828=qq_friends 里的真人被误当陌生 bot 排除），
+        # 导致她 QQ 端聊得正热还连发主动独白（19:14:46 距用户 55s）。
+        # 修正语义：**qq_friends 名单内即真人**；名单外的 other/群 bot 仍
+        # 不标热（不给"用户还在"的假象）。
+        _fr_hot = set(str(x) for x in (config.get("qq_friends") or []))
+        if (_sender_kind != "self" and not _sender.startswith("38237")
+                and not is_test
+                and (_sender_kind != "other" or _sender in _fr_hot)):
             try: cc.note_user_input()
             except Exception:                        # noqa: BLE001
                 pass
@@ -4814,6 +5015,7 @@ def process_nlp():
         # 一次调用；输出结构化结果后照常进图激活/行为竞争/行动。
         _complexity = {"level": 2, "components": {}, "reasons": []}
         _l1_fast = False
+        _pass_led_map = {}   # P5.22 L2：被动引用 id 表（开关关时恒空=零行为）
         try:
             from cognitive_complexity import estimate_complexity as _est_cx
             # 只有真正需要重计算的路径才强制全管线：网络搜索/文件操作
@@ -4901,6 +5103,15 @@ def process_nlp():
             mark_termination(config.get("topic_termination_inhibit_sec", 600))
             _just_terminated = True
             logger.info("[DialogueDecision] 话题终止标记")
+            # 定向话题抑制账（2026-11-20 P0-B 四断点修复）：全局 600s
+            # 安静期之外，把"她近窗反复念叨的话题"记入 cc 抑制账——
+            # express 入口命中即沉默，真新进展自动解锁（别复读≠永久禁言）。
+            try:
+                if getattr(cc, "note_topic_suppression", None):
+                    cc.note_topic_suppression(text)
+            except Exception as _e_sup:
+                logger.warning("[DialogueDecision] 定向抑制账写入失败: %r",
+                               _e_sup)
 
         if _is_social:
             if "社交互动" not in parsed_nodes:
@@ -5592,6 +5803,43 @@ def process_nlp():
             logger.warning(f"[FileAction] 动作失败: {_fe}")
 
         # -------------------------------------------------
+        # 2a-pre.4c. QQ 动作意图（2026-11-10）：概念点亮 → 统一出口执行 → 留痕入图
+        # QQ_POKE/QQ_SEND_LIKE/... 概念经 action_resolver 形成 Intent（用户显式
+        # 命令通路，同 FILE/SEARCH）；执行走 qq_channel.send_action 三层闸门
+        # （默认关=blocked，零副作用）；结果分级 accepted=napcat 受理 ≠ 已送达。
+        # 留痕节点进 topk 召回 = 结果进入回答生成的认知上下文（Evidence 写回
+        # 遵循既有约定：执行面事件留 procedural 痕，不自动升长期记忆）。
+        # -------------------------------------------------
+        _qq_result = None
+        try:
+            from actions.qq_actions import (CONCEPT_TO_ACTION as _QQ_C2A,
+                                            QQ_ACTIONS as _QQ_ACTS)
+            _q_pick = None
+            for _qc, _qa in _QQ_C2A.items():
+                _it = _action_intents.get(_qc)
+                if _it is not None:
+                    _q_pick = (_qa, _it)
+                    break
+            if _q_pick is not None:
+                _q_action, _q_intent = _q_pick
+                # 点亮能力节点（闸门关也点亮——"请求过"本身就是认知事件，
+                # 她需要能对"我知道但没执行"给出诚实回答）
+                with kg._lock:
+                    _qn = kg.get_node(f"能力_{_QQ_ACTS[_q_action]['name']}")
+                    if _qn:
+                        _qn.activation = min(5.0, _qn.activation + 3.0)
+                        _qn.touch()
+                        engine.mark_active([_qn.id])
+                _q_params = dict(_q_intent.get("parameters") or {})
+                _qq_result = qq_channel.send_action(_q_action, _q_params)
+                from actions.qq_actions import record_qq_action_trace as _qq_trace
+                _qq_trace(kg, _qq_result)
+                logger.info(f"[QQAction] {_q_action} → {_qq_result.get('status')} "
+                            f"{_qq_result.get('reason') or _qq_result.get('error') or ''}")
+        except Exception as _qqe:
+            logger.warning(f"[QQAction] 动作失败: {_qqe}")
+
+        # -------------------------------------------------
         # 2a-pre.4b. 阅读回合（config.reader 默认关）：进度询问 /
         # "继续读"每拍最多推进一个抽取单元 / 证据包挂 file_evidence
         # 通道。不后台调度、不自动连读——每拍上限 1 单元 LLM 抽取。
@@ -5955,6 +6203,32 @@ def process_nlp():
                         f"+{_auto_added.get('edges',0)}边"
                     )
                     _save(force=True)
+
+                # ── ABR-2 对话信念沉淀（认识论分类 → belief_revision）──
+                # 断链修复（2026-11-29）：对话抽取的产物此前只落情景参与边，
+                # 与既有事实边零冲突检测——口语矛盾（"不玩X了"）永远到不了
+                # 修正管线（S8 实锤）。此处按认识论分类路由：当前状态/纠正
+                # → detect_and_revise（版本化修订）；历史/意见/不确定/条件
+                # → 各自的保守处置。详细规则见 dialogue_sediment.py。
+                try:
+                    import dialogue_sediment as _DS
+                    _exp_id = f"话语_abr2_{int(time.time() * 1000) % 100000000}"
+                    _expn = Node(id=_exp_id, weight=0.4,
+                                 label="declarative-episodic",
+                                 graph_space="episodic")
+                    _expn.extra_attrs = {"type": "user_statement",
+                                         "text": str(text)[:400],
+                                         "created": now_str(),
+                                         "source": "user"}
+                    kg.add_node(_expn)
+                    _dsr = _DS.sediment_dialogue_beliefs(
+                        kg, text, memory_draft, _exp_id, logger=logger)
+                    if _dsr and _dsr.get("revisions"):
+                        logger.info("[DialogueSediment] %s", json.dumps(
+                            _dsr.get("revisions"), ensure_ascii=False)[:400])
+                except Exception as _dserr:
+                    logger.warning(
+                        f"[DialogueSediment] 沉淀失败（不阻断主路）: {_dserr}")
 
                 # 本轮新实体补激活：抽取时它们还不在图中，扩散期错过；
                 # 不补激活的话，TopK（按激活度取）仍带不上本轮语境
@@ -6588,12 +6862,30 @@ def process_nlp():
         # 没做完的说成做完了）、语气底色（mood/最近对话）。
         # 会话状态机有结果（连接/要端口/取消）时必须回应——L1 对"51027"
         # 这类输入的解析可能拿不准 needs_reply，但"进没进去"不能沉默。
-        if (_l1_fast and llm_answer is None and not _reflex_fast
+        # P5.21 统一材料（用户决策 2026-11-06）：纯话语短输入改走 L2
+        # 全材料管线（同一份认知上下文，杜绝"材料真空×问题预设"编造）；
+        # L1 快路径仅保留给动作证据在场的"先行动后回复"。
+        # l1_unified_material=False 或删本行条件=精确回滚。
+        from cognitive_complexity import l1_short_allowed
+        _l1_short_ok = l1_short_allowed(
+            config, bool(_mc_session_action or _user_action_result))
+        if (_l1_fast and _l1_short_ok and llm_answer is None
+                and not _reflex_fast
                 and (parsed.get("needs_reply", True) or _mc_session_action
                      or _user_action_result)
                 and (not _silence_chosen or _mc_session_action)):
             _ctx_l1 = compile_for_language(_cog_full, path="L1",
                                             grounded=bool(config.get("grounded_voice", False)))
+            # 结构化推理邻域（2026-11-12 reasoning.py）：分类闭包/因果链/
+            # 默认-例外的推论路径随上下文进回答——两跳外的蕴含不再缺席。
+            if bool(config.get("reasoning_context_enabled", True)):
+                try:
+                    from reasoning import render_reasoning_block as _rrb
+                    _rseeds = [str(_h.get("hit") or "")
+                               for _h in (faiss_hits or [])[:5]]
+                    _ctx_l1["reasoning_block"] = _rrb(kg, _rseeds)
+                except Exception:                # noqa: BLE001
+                    pass
             _ev1 = _ctx_l1.get("action_evidence") or {}
             if not _ev1 or _ev1.get("status") in (None, "", "none"):
                 # 会话状态机的结果是本轮最该说出口的事（不经 LLM 解析也要说）
@@ -6669,7 +6961,8 @@ def process_nlp():
             # 搜索/文件动作结果就绪时强制走回答生成（动作节点 -辅助→ LLM回答 通路语义）
             if ((llm_node is None or llm_node.activation < theta_action)
                     and (_web_results or _file_result or _eye_result
-                         or _mc_action_result or _dd.get("decision") in ("respond", "minimal"))):
+                         or _qq_result or _mc_action_result
+                         or _dd.get("decision") in ("respond", "minimal"))):
                 with kg._lock:
                     if llm_node:
                         llm_node.activation = max(llm_node.activation, theta_action)
@@ -6699,12 +6992,13 @@ def process_nlp():
                 # 浓时多选，泛化家族退位。
                 _cand_ids = {n.id for n in _cands}
                 _deg = {nid: 0 for nid in _cand_ids}
+                # 2026-11-29 性能审计：度数改走邻接索引（旧实现每 L2 回合
+                # 全遍历 kg.edges——194,035 条/回合，与保存链抢同一把锁）。
+                # 度数定义不变（无向累计，含重复边，与列表语义一致）。
                 with kg._lock:
-                    for _e in kg.edges:
-                        if _e.src in _deg:
-                            _deg[_e.src] += 1
-                        if _e.dst in _deg:
-                            _deg[_e.dst] += 1
+                    for _nid in _cand_ids:
+                        _deg[_nid] = len(kg._out_index.get(_nid, ())) \
+                            + len(kg._in_index.get(_nid, ()))
                 import math as _m
 
                 def _eff(_n):
@@ -6754,6 +7048,43 @@ def process_nlp():
                     # decision/action_evidence 升级契约（证据状态感知渲染）。
                     _cog_ctx = compile_for_language(_cog_full, path="L2",
                                                     grounded=bool(config.get("grounded_voice", False)))
+                    if bool(config.get("reasoning_context_enabled", True)):
+                        try:
+                            from reasoning import render_reasoning_block as _rrb2
+                            _rseeds2 = [str(_h.get("hit") or "")
+                                        for _h in (faiss_hits or [])[:5]]
+                            _cog_ctx["reasoning_block"] = _rrb2(kg, _rseeds2)
+                        except Exception:        # noqa: BLE001
+                            pass
+                    # P5.22 L2 被动侧：证据清单装配（开关默认关）
+                    if bool(config.get("citation_ledger_enabled", False)):
+                        try:
+                            from citation_ledger import (collect_items as _ci2,
+                                                        build_ledger as _bl2)
+                            _mem2 = _cog_full.get("memory") or {}
+                            # P5.25-F1：recent_dialogue 是 pv 包装 dict
+                            # {"value":[...], "source":"chat_log"}——直接传 dict
+                            # 会让 collect_items 切片 KeyError → 静默 except →
+                            # 证据清单/claim 账/回流注记从未生效（HARU_P525_REPORT §一）。
+                            _rd2 = _mem2.get("recent_dialogue") or []
+                            if isinstance(_rd2, dict):
+                                _rd2 = _rd2.get("value") or []
+                            _it2 = _ci2(
+                                kg, _mem2.get("life_facts") or [],
+                                chat_rows=_rd2)
+                            _lt2, _pass_led_map = _bl2(_it2)
+                            if _lt2:
+                                # 账本使用纪律（2026-11-20 部署前覆盖面
+                                # 审查补口）：被动链与主动链同措辞——账本
+                                # 仅供核对出处，不许进入要说的话。
+                                _cog_ctx["evidence_ledger"] = _lt2 + (
+                                    "\n\n（上面列出的账本条目仅供你内部核对"
+                                    "出处，绝不许进入你要说的话：不要提'E几'"
+                                    "，不要复述条目原文，不要用'ta'指代对方"
+                                    "，不要提任何内部机制或模块，也不要向对"
+                                    "方解释你说话的时机考虑。）")
+                        except Exception:
+                            _pass_led_map = {}
                     # reflex 快路径已在 turn 开头执行过 → 这里整体跳过防重复。
                     # （旧内联的 MODE0 反射块与 turn 开头同源：若回合中途
                     #  才连上世界，也已在 session 块里走向用户，不再重复挖指令）
@@ -7008,6 +7339,82 @@ def process_nlp():
             except Exception as _sde:
                 logger.debug(f"[SayDo] 说做一致钩子跳过: {_sde}")
 
+        # ── P5.38 回复侧语义审计（2026-11-10）────────────────────────
+        # 同一裁判接到全通道公共出口（/api/nlp：QQ/网页/语音单入口，
+        # 不建第二条）。主动表达审计从不覆盖回合回复——19:03"发呆看
+        # 窗外"实锤盲区（她没有窗户）。证据=她的存在边界（WORLD_BRIEF，
+        # 给裁判的世界事实，非词表）+对方的话+本轮语义召回。
+        # veto → 一次诚实改写；改写不可用→发改写稿失败则原稿（可用性
+        # 优先）；裁判自身失败→fail-open。开关与主动侧同一个。
+        if (llm_answer and not _silence_chosen
+                and len(str(llm_answer).strip()) >= 6
+                and bool((config.get("continuous_cognition") or {}).get(
+                    "expression_audit_enabled", False))
+                and (llm_budget is None or llm_budget.can_call("language"))):
+            try:
+                from expression_audit import audit_reply, rewrite_reply
+                _rv_ctx = "；".join(str(_h.get("hit") or "")
+                                    for _h in (faiss_hits or [])[:6])
+                # 2026-11-30 生日实锤：配置登记的用户事实（生日 12-10）
+                # 只进主体事实块/证据清单，没进审计的 E3 → 模型答"12月10日"
+                # 被判无依据、rewrite_reply 改写成"不知道"。审计上下文必须
+                # 带上这些可核对的客观事实，否则诚实回答会被审查误杀。
+                try:
+                    _rv_sf = _cog_ctx.get("self_facts") or ""
+                    if _rv_sf:
+                        _rv_ctx += "；" + str(_rv_sf)[:700]
+                except Exception:                     # noqa: BLE001
+                    pass                              # L1 快路径无 _cog_ctx
+                _rv_clm = getattr(nlp, "chat_llm", None)
+                # E4 证据（2026-11-11 实修）：她自己近期主动话语——言行
+                # 自洽不靠语义召回（14:32 召回失败让她否认了昨晚亲口说
+                # 的"逛到 Claude Fable"，直接取流水）。
+                _rv_own = []
+                try:
+                    for _r in (get_chat_log().all() or []):
+                        if str(_r.get("user_input") or "") == "(主动)":
+                            _t = str(_r.get("system_response") or "").strip()
+                            if _t:
+                                _rv_own.append(_t)
+                    _rv_own = _rv_own[-6:]
+                except Exception:                    # noqa: BLE001
+                    _rv_own = []
+                # 核心修复冲刺（2026-11-10）：**最终发送文本必须=最后一次
+                # 被审计的文本**——诚实改写后必须重审改写稿，不能"审 A 发
+                # B"。至多两轮改写；终稿仍 veto → 仍发送改写稿（回复可用性
+                # 优先）但带 veto_after_rewrites 标记可追责；裁判失败 →
+                # fail-open 原样。
+                _rv_vetoes, _rv_final = 0, None
+                for _rv_round in (0, 1):
+                    _rv_final = audit_reply(_rv_clm, text, llm_answer,
+                                            _rv_ctx, _rv_own)
+                    if _rv_final is None or _rv_final.get("verdict") != "veto":
+                        break
+                    _rv_vetoes += 1
+                    _rv_bad = "；".join(
+                        str(_c.get("s") or "")
+                        for _c in _rv_final.get("claims", [])
+                        if _c.get("kind") == "factual"
+                        and not _c.get("grounded"))[:200]
+                    logger.warning(
+                        "[NLP] 回复被语义审查否决(第%d轮)→诚实改写: %s | %s",
+                        _rv_vetoes, _rv_bad[:60], str(llm_answer)[:50])
+                    _rv2 = rewrite_reply(_rv_clm, text, llm_answer, _rv_bad)
+                    if not _rv2:
+                        break                       # 改写不可用→原稿（fail-open）
+                    llm_answer = _rv2               # 改写稿成为下一轮审查对象
+                if _rv_vetoes:
+                    try:
+                        fas_log.get_logger(fas_log.INPUT).info(
+                            "reply_audit", "veto", vetoes=_rv_vetoes,
+                            final_verdict=(str((_rv_final or {}).get("verdict"))
+                                           if _rv_final is not None else "none"),
+                            final_is_last_audited=True)
+                    except Exception:                # noqa: BLE001
+                        pass
+            except Exception as _rave:               # noqa: BLE001
+                logger.debug("[NLP] 回复审查跳过（fail-open）: %r", _rave)
+
         # -------------------------------------------------
         # 保存 + 确保自动衰减在后台持续运行
         # -------------------------------------------------
@@ -7200,6 +7607,57 @@ def process_nlp():
         except Exception as _cdee:
             logger.debug(f"[CognitiveDemand] 调试块组装失败: {_cdee}")
 
+        # ── P5.22 L2 出口校验（被动）：剥 [En]、验 id、落 claim 账 ──
+        _pclaims = None
+        if _pass_led_map and llm_answer:
+            try:
+                from citation_ledger import (parse_citations as _pc2,
+                                             format_claims_for_log as _fc2)
+                _pc_clean, _pc_claims, _pc_bad = _pc2(llm_answer, _pass_led_map)
+                if _pc_bad:
+                    logger.warning("[CitationGate] 被动编造引用剔除: %s",
+                                   " || ".join(_pc_bad))
+                    if len((_pc_clean or "").strip()) >= 8:
+                        llm_answer = _pc_clean
+                _pclaims = _fc2(_pc_claims, _pass_led_map) or None
+            except Exception:
+                logger.debug("[CitationGate] 被动校验跳过", exc_info=True)
+
+        # ── 输出边界哨兵（被动链，2026-11-20 部署前覆盖面审查补口）────
+        # 回复链与主动链同构的泄露面（回复 prompt 同样注入账本）：文本
+        # 残留 E编号转述/ta 人称/模块名/决策草稿/账本行 → 句级剔除
+        # （用户在等回复，不整条弃权）；剔空 → 降级安全短答 + 留痕。
+        # short/user_dup 不适用被动链（短回答合法、回复本就引着用户话语）。
+        if llm_answer and bool(config.get("leak_guard_enabled", True)):
+            try:
+                from continuous_cognition import leak_guard_clean
+                _lg_led = ""
+                try:
+                    _lg_led = (_cog_ctx.get("evidence_ledger") or "")
+                except Exception:                    # noqa: BLE001
+                    _lg_led = ""                     # Level1 快路径无 _cog_ctx
+                _ans_clean, _lg_drop = leak_guard_clean(llm_answer, _lg_led)
+                if _lg_drop:
+                    logger.warning(
+                        "[LeakGuard][reply] 命中 %s → 句级剔除: %s",
+                        _lg_drop, str(llm_answer)[:60])
+                    try:
+                        # （2026-11-23 修复：局部 `import fas_log` 会把整个
+                        #  process_nlp 的 fas_log 变成本地局部名 → 4688 行
+                        #  fas_log.new_trace("nlp") 抛 UnboundLocalError，
+                        #  所有 /api/nlp 对话 500。fas_log 已在模块顶导入。）
+                        fas_log.get_logger(fas_log.COGNITION).info(
+                            "reply_gate", "leak_guard_reply",
+                            outcome="leak_guard", kinds=",".join(_lg_drop),
+                            text=str(llm_answer)[:80])
+                    except Exception:                # noqa: BLE001
+                        pass
+                    if len(_ans_clean.strip()) < 8:
+                        _ans_clean = "这个我暂时说不太清楚，等我再看看再跟你聊。"
+                    llm_answer = _ans_clean
+            except Exception:                        # noqa: BLE001
+                logger.debug("[LeakGuard][reply] 跳过", exc_info=True)
+
         # ── 对话日志 ──
         chat_log = get_chat_log()
         if not is_test:
@@ -7210,6 +7668,7 @@ def process_nlp():
                 curiosity_question=curiosity_question,
                 curiosity_resolved=curiosity_resolved is not None and curiosity_resolved.get("resolved", False),
                 curiosity_answer=curiosity_resolved.get("answer") if curiosity_resolved else None,
+                claims=_pclaims,
             )
             # 双线合账（2026-10-18）：刚说过的回复占用主动表达的冷却与限额
             # 窗口——堵住"回复完 4 秒主动又播一条同内容"的双声道怪相。
@@ -7262,6 +7721,8 @@ def process_nlp():
             }
         if _file_result:
             response_data["file_action"] = _file_result
+        if _qq_result:
+            response_data["qq_action"] = _qq_result
         if _mc_action_result:
             response_data["mc_action"] = _mc_action_result
         if _speak_result:
@@ -7296,11 +7757,16 @@ def process_nlp():
             try:
                 with engine._lock:
                     topk_snapshot, _ = engine.get_topk(k=10)
+                # 2026-11-29 性能审计：emotion 候选走纪元缓存（旧实现每回合
+                # O(N) 全图扫描且**未持 kg._lock**——与其他写者竞态，正确性
+                # 风险一并修复：节点引用实时读激活，集合成员由缓存提供）。
                 emotion_ctx = {
                     "active_emotions": [
-                        nid for nid, node in kg.nodes.items()
-                        if node.extra_attrs.get("type") == "emotion"
-                        and node.activation > 0.1
+                        nid for nid in (cc._graph_view().get("emotion_all")
+                                        or ())
+                        if (lambda _n: _n is not None
+                            and float(_n.activation or 0) > 0.1)(
+                            kg.nodes.get(nid))
                     ]
                 }
                 self_update_result = self_updater.process_turn(
@@ -8508,7 +8974,17 @@ def qq_events_ep():
     try:
         body = request.get_json(silent=True) or {}
         tok = str(config.get("qq_token") or "")
-        if tok and str(request.headers.get("X-Secret-Token") or "") != tok:
+        # P5.35：OneBot HTTP 上报的三种惯例全接受——NapCat 用 X-Secret-Token，
+        # 标准实现用 Authorization: Bearer，SnowLuma 等用 ?access_token= 查询参。
+        # 任一匹配即放行（tok 为空=本机免鉴权，语义不变）。
+        hdr = str(request.headers.get("X-Secret-Token") or "")
+        if not hdr:
+            auth = str(request.headers.get("Authorization") or "")
+            if auth.lower().startswith("bearer "):
+                hdr = auth[7:].strip()
+        if not hdr:
+            hdr = str(request.args.get("access_token") or "")
+        if tok and hdr != tok:
             return jsonify({"ok": False, "error": "token 不符"}), 401
         accepted = qq_channel.on_event(body)
         return jsonify({"ok": True, "accepted": bool(accepted),
@@ -8800,6 +9276,11 @@ def pc_autonomy_get():
 
 @app.route("/api/pc_autonomy", methods=["POST"])
 def pc_autonomy_post():
+    # 自主等级直调端点——D 层同源授权（写面审计：不得绕过 /api/config
+    # 修改 pc_autonomy——权限级修改的唯一合法通道应留痕）。
+    _g = _admin_guard("/api/pc_autonomy")
+    if _g is not None:
+        return _g
     """改级别/后台选项。深合并进现有段后整体 PUT——apps 白名单绝不
     因前端局部更新而被覆盖（PUT /api/config 对嵌套 dict 是整键替换，
     前端直发会丢 apps，所以必须走这个专用口）。"""
@@ -9140,7 +9621,7 @@ def _tl_propose_from_living():
         proposed = set()
     try:
         from living_loop import ActivityLedger
-        led = ActivityLedger(os.path.join(data_dir, "living_ledger.json"))
+        led = shared_activity_ledger(os.path.join(data_dir, "living_ledger.json"))
     except Exception:                            # noqa: BLE001
         return
     tl_cfg = (config.get("taskloop") or {})
@@ -9219,6 +9700,16 @@ def _tl_on_terminal(ev):
         return
     rep = ev.get("report") or {}
     try:
+        # M4.2：同一任务只生成一份终态经验（回合路径与 poller 路径
+        # 可能双触发；重启恢复也可能重复回调）——已有即跳过
+        _dup = any(
+            (n.extra_attrs or {}).get("type") == "collab_experience"
+            and (n.extra_attrs or {}).get("task_id") == ev.get("task_id")
+            for n in kg.nodes.values())
+        if _dup:
+            logger.info("[TaskLoop] 终态经验已存在（防重复），跳过: %s",
+                        ev.get("task_id"))
+            return
         with kg._lock:
             nid = "Task_%s_%d" % (str(ev.get("status", "?")).lower(),
                                   int(time.time() * 1000))
@@ -9242,6 +9733,381 @@ def _tl_on_terminal(ev):
             _nd = kg.nodes.get(nid)
             if _nd is not None:
                 _nd.activation = 0.8
+
+            # ── R-协作 M1（2026-11-20）：Haru 的预期与评价 ──
+            # ① index 读 Haru 预期（propose_goal 登记的 haru_expected）
+            # ② collab_eval 规则评价（台账硬证据 vs 预期；Agent 声明
+            #    单列 unverifiable——自然语言宣称不采信为证据）
+            # ③ collab_experience 节点落图（episodic）：goal/expected/
+            #    actual/evaluation 分字段 + epistemic 标记——检索/回忆
+            #    时"Haru 当时预期什么"与"实际发生了什么"不会混同。
+            try:
+                import taskloop_host as _tlh
+                from collab_eval import evaluate_task_outcome, \
+                    experience_fields
+                from collab_bridge import AgentServerClient, CollabConfig
+                _idx = _tlh._load_index(_tl_ctx())
+                _entry = _idx.get(ev.get("task_id")) or {}
+                _expected = _entry.get("expected") or {}
+                _agent_resp = ""
+                try:
+                    _tlc = _tl_ctx()
+                    _tl_cfg = (_tlc.get("config") or {}).get("taskloop") or {}
+                    _acl = AgentServerClient(CollabConfig(
+                        base_url=str(_tl_cfg.get("agent_server_url")
+                                     or CollabConfig.base_url),
+                        api_key=str(_tl_cfg.get("agent_server_key") or "")))
+                    # M4.1 实锤修复（2026-11-21）：会话 id 在 env_state
+                    # （task_id ≠ conversation_id——此前传 task_id，Mock
+                    # 下 404 被吞、真实 Server 下永远取不到声明）
+                    _conv_id = str(((_entry.get("env_state") or {})
+                                    .get("conversation_id")) or "")
+                    if _conv_id:
+                        _fr = _acl.final_response(_conv_id)
+                        _agent_resp = str((_fr or {}).get("response") or "")
+                except Exception:                # noqa: BLE001
+                    _agent_resp = ""             # 取不到=按无声明评价
+                # M4.1 实锤修复：证据采集需要台账记录（steps_log=
+                # host_observed 层）——此前传 rep（loop.report() 只有
+                # 计数），真实流程下 host_observed 层恒空（Mock 直测
+                # 函数未暴露）。提前到评价段读取（评价 env_reasons 与
+                # M3.4 证据采集共用一次读取）
+                _ledger_rec41 = {}
+                try:
+                    _tl_cfg41 = (_tl_ctx().get("config") or {}
+                                 ).get("taskloop") or {}
+                    _lp41 = _tl_cfg41.get("ledger_path")
+                    if _lp41 and os.path.exists(_lp41):
+                        _ledger_rec41 = (json.load(
+                            open(_lp41, encoding="utf-8")) or {}
+                            ).get(ev.get("task_id")) or {}
+                except Exception:                # noqa: BLE001
+                    _ledger_rec41 = {}
+                # M4.2：终态原因分级（等待超时/预算截停 ≠ Agent 能力
+                # 不足）——从台账 steps_log 提取 env_reason
+                _env_reasons41 = [
+                    str((s or {}).get("env_reason") or "")
+                    for s in ((_ledger_rec41 or {}).get("steps_log") or [])]
+                _env_reasons41 = [r for r in _env_reasons41 if r]
+                _ev = evaluate_task_outcome(
+                    brief=_entry.get("utterance") or "",
+                    expected=_expected, report=rep,
+                    agent_response=_agent_resp,
+                    # M4.2 实锤：idle_step 事件没有 status 键（真实
+                    # 形状只有 decision/report/reply）——从 report()
+                    # 取（TaskLoop.report() 携带台账终态）
+                    status=str(ev.get("status") or rep.get("status") or ""),
+                    env_reasons=_env_reasons41)
+                _xf = experience_fields(_entry.get("utterance") or "",
+                                        _expected, _ev,
+                                        ev.get("task_id"))
+                # M4.2：真实资源消耗进经验（server 观测的累计 token；
+                # None=不可观测，如实缺省——不编造数字）
+                _env_st44 = _entry.get("env_state") or {}
+                _u41 = _env_st44.get("usage_last")
+                if _u41:
+                    _xf["agent_tokens"] = int(_u41)
+                # M4.4：完整资源消耗字段（真实观测值 + 预算语义——
+                # 供资源感知回忆统计；不写估算成本）
+                _ui44 = _env_st44.get("usage_info") or {}
+                if _ui44:
+                    _xf["token_input"] = int(_ui44.get("token_input") or 0)
+                    _xf["token_output"] = int(_ui44.get("token_output")
+                                              or 0)
+                    _xf["token_total"] = int(_ui44.get("token_total") or 0)
+                    _xf["usage_observable"] = True
+                else:
+                    _xf["usage_observable"] = False
+                _xf["budget_cap"] = _env_st44.get("max_tokens_per_run")
+                _xf["budget_mode"] = _env_st44.get("budget_mode")
+                _xf["budget_stopped"] = bool(
+                    _env_st44.get("budget_stopped"))
+                if _env_st44.get("execution_duration"):
+                    _xf["execution_duration"] = float(
+                        _env_st44["execution_duration"])
+                # outcome 五分类（M4.4）：预算/观测截停不混入 Agent 失败
+                _tc44 = str(_ev.get("terminal_cause") or "unknown")
+                if _ev.get("verdict") == "success":
+                    _xf["outcome_kind"] = "completed"
+                elif _ev.get("verdict") == "partial":
+                    _xf["outcome_kind"] = "partial"
+                elif _ev.get("verdict") == "failed":
+                    _xf["outcome_kind"] = "agent_failed"
+                elif _tc44 == "budget_stopped":
+                    _xf["outcome_kind"] = "budget_stopped"
+                else:
+                    _xf["outcome_kind"] = "unresolved"
+                # evidence_level（M4.4）：本条经验的证据等级——
+                # 台账核验完成 > 声明级 > 无结局
+                _xf["evidence_level"] = {
+                    ("success", True): "ledger_verified",
+                    ("success", False): "claims_unverified",
+                }.get((_ev.get("verdict"),
+                       bool(rep.get("claims_vs_evidence"))),
+                      "no_outcome" if _ev.get("verdict") == "unresolved"
+                      else "partial_observed")
+                _xf.update({"source": "taskloop",
+                            "trust": "observed"})
+                _xid = "Collab_%s_%d" % (str(ev.get("task_id"))[-10:],
+                                         int(time.time() * 1000))
+                kg.add_node(Node(
+                    id=_xid, weight=0.6, label="declarative-episodic",
+                    graph_space="episodic", extra_attrs=_xf))
+                # 关联：experience ↔ task_outcome（一次工作全事件可沿边追溯）
+                kg.add_edge(Edge(src=_xid, dst=nid, relation="相关",
+                                 weight=0.6))
+                _nd2 = kg.nodes.get(_xid)
+                if _nd2 is not None:
+                    _nd2.activation = 0.9
+                # 不变量补齐（R-协作 M3 试点发现）：直写激活必进前沿——
+                # collab_experience 落图后与 task_outcome 同样 mark_active
+                engine.mark_active(_xid)
+                # R-协作 M3：同主题旧经验建立追加式演进边（旧经验保留，
+                # 检索时降级为历史记录——不覆盖不伪造学习）
+                try:
+                    from collab_eval import link_experience_update
+                    link_experience_update(kg, _xid)
+                except Exception as _le:         # noqa: BLE001
+                    logger.debug("[TaskLoop] 经验演进边跳过：%r", _le)
+                logger.info("[TaskLoop] 协作经历落图: %s verdict=%s",
+                            _xid, _ev.get("verdict"))
+                # ── R-协作 M3.1：Reasoning-Outcome Feedback ──
+                # 事前 reasoning 与实际证据的结构化对照（纯规则）——
+                # 三类反馈分列（supported/contradicted/unresolved），
+                # 原始 reasoning 完整保留（expected_ref），不覆盖。
+                try:
+                    from collab_eval import (evaluate_reasoning_outcome,
+                                             FBDuplicate,
+                                             collect_execution_evidence,
+                                             associate_guidance_evidence)
+                    # K 场景查重：同任务已有判断反馈则不重复创建
+                    # （重复终态不重复强化同一经验）
+                    _fb_dup = any(
+                        (n.extra_attrs or {}).get("type")
+                        == "collab_reasoning_feedback"
+                        and (n.extra_attrs or {}).get("task_id")
+                        == ev.get("task_id")
+                        for n in kg.nodes.values())
+                    if _fb_dup:
+                        logger.debug("[TaskLoop] 判断反馈已存在（同任务），"
+                                     "跳过重复落图")
+                        raise FBDuplicate()
+                    _reasoning = (_idx.get(ev.get("task_id")) or {}).get(
+                        "expected", {}).get("reasoning") or {}
+                    _ro = evaluate_reasoning_outcome(
+                        reasoning=_reasoning,
+                        expected=_entry.get("expected") or {},
+                        report=rep,
+                        task_eval=_ev,
+                        agent_response=_agent_resp,
+                        task_id=ev.get("task_id"))
+                    _fbid = "Collab_fb_%s_%d" % (
+                        str(ev.get("task_id"))[-10:], int(time.time() * 1000))
+                    kg.add_node(Node(
+                        id=_fbid, weight=0.6,
+                        label="declarative-episodic",
+                        graph_space="episodic",
+                        extra_attrs={
+                            "type": "collab_reasoning_feedback",
+                            "task_id": ev.get("task_id"),
+                            "prior_judgment": _ro["prior_judgment"],
+                            "prior_approach": _ro["prior_approach"],
+                            "supported": _ro["supported"],
+                            "contradicted": _ro["contradicted"],
+                            "unresolved": _ro["unresolved"],
+                            "evidence_refs": _ro["evidence_refs"],
+                            "feedback": _ro["feedback"],
+                            "epistemic_status": _ro["epistemic_status"],
+                            "confidence_basis": _ro["confidence_basis"],
+                            "expected_ref": _ro.get("expected_ref") or {},
+                            "source": "taskloop",
+                            "trust": "observed+judgment"}))
+                    # 图关系：反馈→task_outcome（评价于）＋反馈→experience
+                    # （针对经验）；原始 reasoning 保留在 fb.expected_ref
+                    # 与原 index，不覆盖
+                    kg.add_edge(Edge(src=_fbid, dst=nid, relation="评价于",
+                                     weight=0.6))
+                    if _xid:
+                        kg.add_edge(Edge(src=_fbid, dst=_xid,
+                                         relation="针对经验", weight=0.6))
+                    _nd3 = kg.nodes.get(_fbid)
+                    if _nd3 is not None:
+                        _nd3.activation = 0.85
+                    engine.mark_active(_fbid)
+                    logger.info("[TaskLoop] 判断反馈落图: %s (%s)",
+                                _fbid, _ro["epistemic_status"])
+                    # ── R-协作 M3.3：Action Outcome Learning ──
+                    # 四维分离评价（adoption 声明级 / execution 台账级 /
+                    # outcome 观测级 / attribution 关联性）——Agent 声明
+                    # 不自动升级为执行事实。
+                    try:
+                        from collab_eval import (evaluate_action_outcome,
+                                                 action_outcome_fields)
+                        _adapt = (_idx.get(ev.get("task_id")) or {}).get(
+                            "action_adaptation") or {}
+                        # M3.4：执行证据采集 + guidance 关联
+                        # M4.1 实锤修复（2026-11-21）：full_brief=Agent
+                        # 实际收到的指令（env_state.brief+guidance——
+                        # externally_observed 的语义来源），而非 expected
+                        # 的 limits 字段
+                        _env_st41 = _entry.get("env_state") or {}
+                        _full_brief = (_entry.get("full_brief")
+                                       or (_env_st41.get("brief") or "")
+                                       + (("\n" + _env_st41.get(
+                                           "guidance_append"))
+                                          if _env_st41.get(
+                                              "guidance_append") else "")
+                                       or (_entry.get("constraints") or {})
+                                       .get("brief")
+                                       or (_entry.get("expected") or {})
+                                       .get("limits") or "")
+                        # M4.1 实锤修复（2026-11-21）：证据采集需要台账
+                        # 记录——台账已在评价段读取（_ledger_rec41，此处
+                        # 复用，不再重复读盘）
+                        _evidence = collect_execution_evidence(
+                            ev.get("task_id"),
+                            _ledger_rec41 or rep, _full_brief,
+                            _agent_resp)
+                        _gl_raw = _adapt.get("guidance_lines") or                             [{"line": str(_reasoning.get("judgment") or ""),
+                              "effect": "unresolved",
+                              "epistemic": "haru_judgment"}]
+                        _gl_assoc = associate_guidance_evidence(
+                            _gl_raw, _evidence)
+                        _ao = evaluate_action_outcome(
+                            action_adaptation=_adapt, report=rep,
+                            task_eval=_ev, agent_response=_agent_resp,
+                            task_id=ev.get("task_id"),
+                            evidence_list=_evidence)
+                        _aof = action_outcome_fields(_ao, ev.get("task_id"))
+                        # M4.1 实锤（2026-11-21）：真实 steps_log 长度下
+                        # [:800] 截断会把 agent_claimed 层整段切掉——
+                        # 放宽到 2000（attr 保护仍在，结构不再破损）
+                        # M4.1 实锤（2026-11-21）：真实 steps_log 长度下
+                        # 截断会切掉 agent_claimed 层——证据构成（epistemic
+                        # 层级集合）单独存完整 attr，不随 JSON 截断丢失
+                        _aof["evidence_levels"] = json.dumps(
+                            sorted({e.get("epistemic_status") or "unknown"
+                                    for e in _evidence}),
+                            ensure_ascii=False)
+                        _aof["evidence"] = json.dumps(_evidence,
+                                                      ensure_ascii=False)[:2000]
+                        _aof["guidance_evidence_assoc"] = json.dumps(
+                            _gl_assoc, ensure_ascii=False)[:600]
+                        _aoid = "Collab_ao_%s_%d" % (
+                            str(ev.get("task_id"))[-10:],
+                            int(time.time() * 1000))
+                        kg.add_node(Node(
+                            id=_aoid, weight=0.6,
+                            label="declarative-episodic",
+                            graph_space="episodic", extra_attrs=_aof))
+                        kg.add_edge(Edge(src=_aoid, dst=nid, relation="观测",
+                                         weight=0.6))
+                        if _xid:
+                            kg.add_edge(Edge(src=_aoid, dst=_xid,
+                                             relation="针对经验",
+                                             weight=0.6))
+                        _nd4 = kg.nodes.get(_aoid)
+                        if _nd4 is not None:
+                            _nd4.activation = 0.8
+                        # adopted 回填 index（M3.2 缺口：judge_adopted 从未接线）
+                        _entry_ad = (_idx.get(ev.get("task_id")) or {}).get(
+                            "action_adaptation")
+                        if _entry_ad is not None:
+                            _entry_ad["adopted"] = _ao["adoption_status"]
+                            _entry_ad["guidance_effect"] = _ao.get(
+                                "guidance_effect")
+                        # M5.0：指导采纳的声明级/执行级分流（协作者行为
+                        # 维度用——Agent 声称≠实际执行）存 entry 供
+                        # 协作者更新段读取（评价段早退时 M5.0 仍可降级）
+                        _entry_ad["guidance_claimed"] = bool(
+                            (_ao.get("adoption_status") or {}).get("adopted"))
+                        _entry_ad["guidance_verified"] = any(
+                            ln.get("effect") == "supported" and
+                            ln.get("epistemic") in ("taskloop_observed",
+                                                    "independently_verified")
+                            for ln in (_ao.get("guidance_lines") or []))
+                        logger.info("[TaskLoop] 行动效果评价: %s effect=%s",
+                                    _aoid, _ao.get("guidance_effect"))
+                    except Exception as _aoe:            # noqa: BLE001
+                        logger.warning("[TaskLoop] 行动效果评价失败（不拦"
+                                       "终态主链）：%r", _aoe)
+                except FBDuplicate:
+                    pass                             # 重复终态：如实跳过
+                except Exception as _fe:             # noqa: BLE001
+                    logger.warning("[TaskLoop] 判断反馈落图失败（不拦终态"
+                                   "主链）：%r", _fe)
+            except Exception as _ce:             # noqa: BLE001
+                logger.warning("[TaskLoop] 协作评价/落图失败（不拦终态"
+                               "主链）：%r", _ce)
+        # ── R-协作 M5.0：协作者认知模型更新（幂等）──
+        # 身份来自 env_state.agent_settings（provider/model/endpoint，
+        # 不含密钥）；历史记录缺身份 → unknown（不猜测）。
+        try:
+            from collab_model import (identity_from_env_state,
+                                      update_collaborator_model)
+            _entry_c = _idx.get(ev.get("task_id")) or {}
+            _ident_c = identity_from_env_state(
+                _entry_c.get("env_state") or {},
+                agent_type=_xf.get("agent") if _xf else None)
+            # 身份字段写回经验节点（M5.0 起的新经验可被重建归属）
+            if _xf is not None:
+                for _ik in ("provider", "model", "endpoint_host"):
+                    _xf[_ik] = _ident_c[_ik]
+            for _n5 in kg.nodes.values():
+                _a5 = _n5.extra_attrs or {}
+                if _a5.get("type") == "collab_experience" and \
+                        _a5.get("task_id") == ev.get("task_id"):
+                    for _ik in ("provider", "model", "endpoint_host"):
+                        _a5[_ik] = _ident_c[_ik]
+                    # M5.1：显式行为/核验字段写回（重建不再靠推导——
+                    # E1 实锤推导不可靠）
+                    _a5["agent_claimed"] = bool(str(_agent_resp or "").strip())
+                    _a5["ledger_verified"] = (
+                        _ev.get("verdict") == "success"
+                        and bool(rep.get("claims_vs_evidence")))
+                    _a5["independent_verified"] = (
+                        _ev.get("verdict") == "success"
+                        and bool(rep.get("claims_vs_evidence")))
+                    _ad51 = _entry_c.get("action_adaptation") or {}
+                    _a5["guidance_present"] = bool(
+                        (_ad51.get("guidance_append")
+                         or _ad51.get("initial_message_append")))
+                    _a5["guidance_claimed"] = bool(
+                        _ad51.get("guidance_claimed"))
+                    _a5["guidance_verified"] = bool(
+                        _ad51.get("guidance_verified"))
+                    break
+            _ad5 = _entry_c.get("action_adaptation") or {}
+            _resp5 = str(_agent_resp or "")
+            update_collaborator_model(kg, _ident_c, {
+                "task_id": ev.get("task_id"),
+                "goal": _entry_c.get("utterance") or "",
+                "verdict": _ev.get("verdict"),
+                "terminal_cause": _ev.get("terminal_cause"),
+                "outcome_kind": _xf.get("outcome_kind") if _xf else None,
+                "claims_vs_evidence": bool(rep.get("claims_vs_evidence")),
+                "agent_claimed": bool(_resp5.strip()),
+                "ledger_verified": _ev.get("verdict") == "success"
+                and bool(rep.get("claims_vs_evidence")),
+                "independent_verified": _ev.get("verdict") == "success"
+                and bool(rep.get("claims_vs_evidence")),
+                "guidance": {"present": bool(_ad5.get("guidance_append")),
+                             "claimed": bool(_ad5.get("guidance_claimed")),
+                             "verified": bool(_ad5.get(
+                                 "guidance_verified"))},
+                "resource": {
+                    "usage_observable": (_xf or {}).get(
+                        "usage_observable", True),
+                    "token_total": (_xf or {}).get("token_total"),
+                    "token_input": (_xf or {}).get("token_input"),
+                    "execution_duration": (_xf or {}).get(
+                        "execution_duration"),
+                    "budget_stopped": (_xf or {}).get("budget_stopped")},
+                "evidence_count": len(_evidence) if _evidence else 1,
+                "node_ref": _xid})
+        except Exception as _cm:                 # noqa: BLE001
+            logger.warning("[TaskLoop] 协作者画像更新失败（不拦终态"
+                           "主链）：%r", _cm)
         engine.mark_active(nid)
         _save()
     except Exception as _ne:                     # noqa: BLE001
@@ -9745,6 +10611,9 @@ def autonomy_state():
 
 @app.route("/api/autonomy/mode", methods=["POST"])
 def autonomy_mode():
+    _g = _admin_guard("/api/autonomy/mode")
+    if _g is not None:
+        return _g
     """开启/关闭自主行动：body {"mode": "on"|"off"}。"""
     try:
         data = request.json or {}
@@ -9758,6 +10627,9 @@ def autonomy_mode():
 
 @app.route("/api/autonomy/pause", methods=["POST"])
 def autonomy_pause():
+    _g = _admin_guard("/api/autonomy/pause")
+    if _g is not None:
+        return _g
     """暂停自主循环（保留模式，不产生新动作）。"""
     try:
         data = request.json or {}
@@ -9768,6 +10640,9 @@ def autonomy_pause():
 
 @app.route("/api/autonomy/resume", methods=["POST"])
 def autonomy_resume():
+    _g = _admin_guard("/api/autonomy/resume")
+    if _g is not None:
+        return _g
     try:
         return jsonify({"success": True, **autonomy.resume()})
     except Exception as e:
@@ -9776,6 +10651,9 @@ def autonomy_resume():
 
 @app.route("/api/autonomy/stop", methods=["POST"])
 def autonomy_stop():
+    _g = _admin_guard("/api/autonomy/stop")
+    if _g is not None:
+        return _g
     """停止自主行动 = 关闭模式 + 取消在飞动作（最彻底的"停手"）。"""
     try:
         result = autonomy.set_mode("off")
@@ -9786,6 +10664,9 @@ def autonomy_stop():
 
 @app.route("/api/autonomy/step", methods=["POST"])
 def autonomy_step():
+    _g = _admin_guard("/api/autonomy/step")
+    if _g is not None:
+        return _g
     """手动跑一次自主决策（观察/调试用；与 tick 同一条确定性路径）。"""
     try:
         return jsonify({"success": True, "result": autonomy.tick()})
@@ -9804,6 +10685,9 @@ def autonomy_goals():
 
 @app.route("/api/autonomy/goals", methods=["POST"])
 def autonomy_goals_create():
+    _g = _admin_guard("/api/autonomy/goals")
+    if _g is not None:
+        return _g
     """加一个待办目标。两种方式：
       结构化：{"type": "collect", "target": "木头", "params": {...}}
       Mode 1：{"text": "去砍点木头"} → 由 LLM 转成结构化目标（预算门控）
@@ -9842,6 +10726,9 @@ def autonomy_goals_create():
 
 @app.route("/api/autonomy/goals/<int:index>", methods=["DELETE"])
 def autonomy_goals_delete(index):
+    _g = _admin_guard("/api/autonomy/goals")
+    if _g is not None:
+        return _g
     try:
         goals = autonomy.goals()
         if index < 0 or index >= len(goals):
@@ -10086,6 +10973,9 @@ def internal_set_traits():
 
 @app.route("/api/internal/reset", methods=["POST"])
 def internal_reset():
+    _g = _admin_guard("/api/internal/reset")
+    if _g is not None:
+        return _g
     """一键恢复出厂：body {"target": "traits"|"modulators"|"all"}。"""
     try:
         data = request.json or {}
@@ -10738,6 +11628,25 @@ def chat_log_stats():
 @app.route("/api/chat/log/clear", methods=["POST"])
 def chat_log_clear():
     """Clear all chat log entries."""
+    # W5 破坏性操作（2026-11-12 审计 R2）：清空前强制归档——备份成功
+    # 才允许清空，备份失败拒绝（对话账丢了就真丢了）+ 管理授权。
+    _g = _admin_guard("/api/chat/log/clear")
+    if _g is not None:
+        return _g
+    try:
+        _src = os.path.join("data", "chat_log.json")
+        if os.path.exists(_src):
+            _bdir = os.path.join("data", "backups")
+            os.makedirs(_bdir, exist_ok=True)
+            _dst = os.path.join(_bdir, "chat_log_backup_%s.json"
+                                % time.strftime("%Y%m%d_%H%M%S"))
+            import shutil as _sh
+            _sh.copy2(_src, _dst)
+            logger.info("[Security] chat_log 已归档 → %s", _dst)
+    except Exception as _be:                 # noqa: BLE001
+        logger.error("[Security] chat_log 归档失败，拒绝清空: %r", _be)
+        return jsonify({"error": "清空前归档失败，已拒绝清空（数据安全）",
+                        "detail": str(_be)[:120]}), 500
     try:
         get_chat_log().clear()
         return jsonify({"success": True})
@@ -10885,11 +11794,60 @@ def update_config():
 
         data = request.json or {}
 
+        # ── D 层敏感配置隔离（2026-11-18，动态改造机制审查落地）────
+        # 敏感键（autonomy/pc_autonomy/执行写开关/插件/Charon/api_token）
+        # 写入需授权令牌（复用 api token 体系，X-Config-Token header）。
+        # fail-closed：token 未配置 → 敏感写一律拒绝。混合提交整请求
+        # 拒绝（all-or-nothing，零部分写入）。普通键热更新行为不变。
+        # 审计：敏感写成功/被拒均留痕（config_security 事件，不含凭据）。
+        _config_baseline = dict(config)
+        try:
+            from config_store import guard_config_write as _gcw
+            _expected = _resolved_api_token()
+            _provided = (request.headers.get("X-Config-Token") or "")
+            _code, _err, _payload = _gcw(data, config, _expected, _provided)
+        except Exception as _gerr:               # noqa: BLE001
+            # guard 自身故障 → fail-closed（安全检查失败不得静默放行）
+            logger.error("[Config] 敏感写守卫异常(fail-closed): %r", _gerr)
+            return jsonify({"error": "配置写守卫异常，请求被拒绝",
+                            "detail": str(_gerr)[:120]}), 500
+        if _code != 200:
+            try:
+                fas_log.get_logger(fas_log.INPUT).warning(
+                    "config_security", "denied",
+                    keys=str(_err.get("rejected_keys"))[:160],
+                    source=request.remote_addr or "?",
+                    auth=("present" if _provided else "missing"))
+            except Exception:                    # noqa: BLE001
+                pass
+            logger.warning("[Config] 敏感配置写被拒: %s | 来源 %s",
+                           _err.get("rejected_keys"),
+                           request.remote_addr or "?")
+            return jsonify(_err), _code
+
         # P0（2026-10-12）：经 config_store 类型安全更新并落盘 overlay；
         # 修复 bool 键 "false"→True 的强转 bug 与"重启即丢"。
         # config 为共享引用：engine/cc/living loop 读同一对象，就地改即生效。
-        result = _apply_cfg_updates(config, data, CONFIG_OVERLAY_PATH,
+        result = _apply_cfg_updates(config, _payload, CONFIG_OVERLAY_PATH,
                                     no_persist=PRIVACY_EPHEMERAL_KEYS)
+
+        # ── 敏感写审计：改了什么权限边界，改前/改后留痕（不含凭据）──
+        try:
+            from config_store import is_sensitive_key as _isk
+            _sens_changed = sorted(k for k in result["updated"] if _isk(k))
+            if _sens_changed:
+                fas_log.get_logger(fas_log.INPUT).info(
+                    "config_security", "sensitive_updated",
+                    keys=_sens_changed,
+                    old={k: str(_config_baseline.get(k))[:80]
+                         for k in _sens_changed},
+                    new={k: str(config.get(k))[:80]
+                         for k in _sens_changed},
+                    source=request.remote_addr or "?", auth="token-ok")
+                logger.warning("[Config] 敏感配置已授权更新: %s",
+                               _sens_changed)
+        except Exception as _sa:                 # noqa: BLE001
+            logger.debug("[Config] 敏感写审计失败(不拦): %r", _sa)
 
         for k in result["rejected"]:
             logger.warning("[Config] 拒绝更新 %s：%s", k, result["rejected"][k])
@@ -11055,6 +12013,9 @@ def learning_explore():
 
 @app.route("/api/learning/import", methods=["POST"])
 def learning_import():
+    _g = _admin_guard("/api/learning/import")
+    if _g is not None:
+        return _g
     """
     学习模块步骤 2：原子化写入经过前端人为审核、编辑、剔除后的最终干净子图数据并落盘
     """
@@ -11148,6 +12109,9 @@ def get_enabled_packs():
 
 @app.route("/api/packs/enable", methods=["POST"])
 def enable_pack():
+    _g = _admin_guard("/api/packs/enable")
+    if _g is not None:
+        return _g
     """启用指定 Pack"""
     try:
         data = request.json or {}
@@ -11173,6 +12137,9 @@ def enable_pack():
 
 @app.route("/api/packs/disable", methods=["POST"])
 def disable_pack():
+    _g = _admin_guard("/api/packs/disable")
+    if _g is not None:
+        return _g
     """禁用指定 Pack"""
     try:
         data = request.json or {}
@@ -11222,6 +12189,9 @@ def create_pack():
 
 @app.route("/api/packs/delete", methods=["POST"])
 def delete_pack():
+    _g = _admin_guard("/api/packs/delete")
+    if _g is not None:
+        return _g
     """删除指定 Pack"""
     try:
         data = request.json or {}
@@ -11267,6 +12237,9 @@ def rename_pack():
 
 @app.route("/api/packs/import", methods=["POST"])
 def import_pack():
+    _g = _admin_guard("/api/packs/import")
+    if _g is not None:
+        return _g
     """导入外部 Pack"""
     try:
         data = request.json or {}
@@ -11302,6 +12275,9 @@ def export_pack():
 
 @app.route("/api/packs/reload", methods=["POST"])
 def reload_packs():
+    _g = _admin_guard("/api/packs/reload")
+    if _g is not None:
+        return _g
     """重新扫描并合并所有 Pack"""
     try:
         global kg

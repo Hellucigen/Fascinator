@@ -108,6 +108,77 @@ def proactive_circuit_note(label: str, *, ok: bool):
                  pause_s=round(st["backoff_s"], 1))
 
 
+# ── O8 被动通道熔断（2026-11-29 性能审计）────────────────────────────
+# 任务书要求为被动对话补熔断与退避。设计约束（与 P5.12 红线兼容）：
+#  · 只计**供应商级故障**（_failoverable 一类：连接/超时/429/5xx/401/403）
+#    ——请求本身的问题（400/404/代码错误）绝不计；
+#  · 阈值更宽（5 连败 vs 主动 3）、暂停更短（60s 起，封顶 600s）：
+#    被动对话是用户在等，开闸后快速失败走既有降级路径，绝不 8 分钟挂回合；
+#  · 到期放行一次探测，成功闭合（与主动语义一致）；状态仅内存按供应商计。
+_PASSIVE_CIRCUIT = {}
+PASSIVE_CIRCUIT_FAILS = int(os.environ.get("FAS_PASSIVE_CIRCUIT_FAILS", "5"))
+PASSIVE_CIRCUIT_BASE_S = float(os.environ.get(
+    "FAS_PASSIVE_CIRCUIT_BASE_S", "60"))
+PASSIVE_CIRCUIT_MAX_S = float(os.environ.get(
+    "FAS_PASSIVE_CIRCUIT_MAX_S", "600"))
+
+
+class PassivePausedError(RuntimeError):
+    """被动对话被供应商级熔断拦下（未发起网络请求）——上层走既有降级路径。"""
+
+
+def _passive_state(label: str) -> dict:
+    st = _PASSIVE_CIRCUIT.get(label)
+    if st is None:
+        st = _PASSIVE_CIRCUIT[label] = {
+            "fails": 0, "open_until": 0.0,
+            "backoff_s": PASSIVE_CIRCUIT_BASE_S, "probing": False}
+    return st
+
+
+def passive_circuit_gate(label: str, now=None):
+    """被动调用前的闸。返回 None=放行；返回 dict=暂停（含状态明细）。"""
+    import time as _t
+    now = _t.time() if now is None else now
+    st = _passive_state(label)
+    if st["open_until"] <= 0:
+        return None
+    if now < st["open_until"]:
+        return dict(st, paused_s=round(st["open_until"] - now, 1))
+    if st["probing"]:
+        return dict(st, paused_s=round(st["open_until"] + 5 - now, 1))
+    st["probing"] = True
+    return None
+
+
+def passive_circuit_note(label: str, *, ok: bool):
+    """被动熔断记账：成功→闭合清零；供应商级失败→累计并按需开闸。"""
+    import time as _t
+    import fas_log as _fl
+    st = _passive_state(label)
+    was_open = st["open_until"] > 0
+    if ok:
+        if was_open or st["fails"]:
+            _fl.emit(_fl.LLM, "WARNING", "llm_passive_circuit_closed",
+                     f"{label} llm_passive_circuit_closed 被动通道恢复",
+                     provider=label, fails_cleared=st["fails"])
+        st.update(fails=0, open_until=0.0,
+                  backoff_s=PASSIVE_CIRCUIT_BASE_S, probing=False)
+        return
+    st["probing"] = False
+    st["fails"] += 1
+    if st["fails"] >= PASSIVE_CIRCUIT_FAILS:
+        st["backoff_s"] = min(PASSIVE_CIRCUIT_MAX_S,
+                              st["backoff_s"] if st["open_until"] == 0
+                              else st["backoff_s"] * 2)
+        st["open_until"] = _t.time() + st["backoff_s"]
+        _fl.emit(_fl.LLM, "ERROR", "llm_passive_circuit_opened",
+                 f"{label} llm_passive_circuit_opened 被动通道快速失败 "
+                 f"{st['backoff_s']:.0f}s",
+                 provider=label, fail_streak=st["fails"],
+                 pause_s=round(st["backoff_s"], 1))
+
+
 def _secret_api_key() -> str:
     """data/llm_secret.json 里的 api_key（只读，不覆盖、不回写）。
     failover 候选若只在该文件里有凭证（env 未导出），也应能被找到。"""
@@ -215,15 +286,39 @@ class OpenAICompatBackend(LLMBackend):
                 raise ProactivePausedError(
                     f"{label} 主动通道暂停（连续失败 {gate['fails']} 次，"
                     f"剩余 {gate['paused_s']:.0f}s）")
+        else:
+            # O8（2026-11-29 性能审计）：被动通道供应商级熔断——只在
+            # 连接/超时/429/5xx/401/403 连续失败后快速失败走降级，
+            # 绝不在供应商持续宕机时每回合烧满 120s×failover 链。
+            gate = passive_circuit_gate(label)
+            if gate is not None:
+                try:
+                    _fl.emit(_fl.LLM, "WARNING", "llm_passive_paused",
+                             f"{label} llm_passive_paused 被动通道快速失败中",
+                             provider=label, purpose=purpose or "unlabeled",
+                             fail_streak=gate["fails"],
+                             remaining_s=gate["paused_s"])
+                except Exception:                      # noqa: BLE001
+                    pass
+                raise PassivePausedError(
+                    f"{label} 被动通道快速失败（供应商连续故障 "
+                    f"{gate['fails']} 次，剩余 {gate['paused_s']:.0f}s）")
         try:
             resp = self._create_inner(msgs)
-        except ProactivePausedError:
+        except (ProactivePausedError, PassivePausedError):
             raise
         except Exception as e:                         # noqa: BLE001
             if type(e).__name__ != "BudgetExhausted":
                 proactive_circuit_note(label, ok=False)
+                # O8：被动熔断只计供应商级故障（换供应商可能有用的一类）
+                try:
+                    if self._failoverable(e):
+                        passive_circuit_note(label, ok=False)
+                except Exception:                      # noqa: BLE001
+                    pass
             raise
         proactive_circuit_note(label, ok=True)
+        passive_circuit_note(label, ok=True)
         return resp
 
     def _create_inner(self, msgs: list):
@@ -373,7 +468,9 @@ class OpenAICompatBackend(LLMBackend):
         请求不带 response_format（模板本就强制 JSON 文本）。
         """
         import openai
+        import time as _time
         _secret = None
+        _fb_n = 0
         for cls in _KNOWN_BACKEND_CLASSES:
             if cls is type(self):
                 continue
@@ -387,8 +484,16 @@ class OpenAICompatBackend(LLMBackend):
                 continue
             url = os.environ.get(cls._ENV_URL) or cls._DEFAULT_BASE_URL
             try:
+                # O8（2026-11-29 性能审计）：failover 总预算——首个候选保
+                # 持原超时，后续候选递减到 ≤45s，候选间 0.5s 退避。旧实现
+                # 每个候选满血 120s 且零间隔，单次逻辑调用最坏 ≈8 分钟。
+                _fb_n += 1
+                _fb_timeout = self._timeout_s if _fb_n == 1 \
+                    else min(self._timeout_s, 45.0)
+                if _fb_n > 1:
+                    _time.sleep(0.5)
                 cli = openai.OpenAI(api_key=key, base_url=url,
-                                    timeout=self._timeout_s, max_retries=0)
+                                    timeout=_fb_timeout, max_retries=0)
                 fb_kwargs = dict(
                     model=cls._DEFAULT_MODEL, messages=msgs,
                     temperature=self._temperature, top_p=self._top_p)
@@ -549,7 +654,9 @@ class MiMoBackend(OpenAICompatBackend):
 class QwenBackend(OpenAICompatBackend):
     """千问 AI 平台 backend（OpenAI 兼容协议，maas.qianwenaiapi.com）。
     2026-10-12 起为 FAS 语言栈默认供应商；密钥/地址可用环境变量覆盖。"""
-    _DEFAULT_MODEL = "qwen-flash"   # 非思考档（2026-10-29：qwen3.8-flash 会把思维链漏进正文，切纯指令线）
+    _DEFAULT_MODEL = "qwen-flash"   # 兜底值；实际模型走 llm_config.json/nlp 的 qwen_model 键。
+    # 历史：2026-10-29 曾因 qwen3.8-flash 思维链漏入正文切到纯指令线；
+    # 2026-11-06 用户批准重试，需在真实链路复验该劣化是否复现。
     _DEFAULT_BASE_URL = "https://maas.qianwenaiapi.com/compatible-mode/v1"
     _ENV_KEY = "QWEN_API_KEY"
     _ENV_URL = "QWEN_BASE_URL"

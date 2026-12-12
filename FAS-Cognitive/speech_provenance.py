@@ -54,6 +54,49 @@ def strip_unsupported_user_quotes(answer: str, context_pool: str,
     return cleaned
 
 
+# ── 不可能的身体声明硬闸（P5.14 虚构修复·2026-11-04 在线实锤）──────────
+# Haru 没有身体：吃/喝/啃/睡/饿…这类第一人称肯定式陈述永远是编造（与账本无关，
+# 因为她根本不可能做）。提示层约束拦不住直接诱导（"你刚吃了啥"→"啃了压缩饼干"），
+# 故在出口做确定性剔除：命中身体动词、且非否定/假设、且主语不是"你/他/她…"时，
+# 删掉该句；全被删则回一条诚实短句。宁可少说不编。
+_BODILY_RE = re.compile(
+    r'(吃|喝|啃|咽|尝|嚼|吞|咬|睡|躺|饿|渴|困|漱|洗澡|打喷嚏|打嗝)')
+_OTHER_PERSON_RE = re.compile(r'(你|您|他|她|它|大家|每人|每个人|谁|人家|各位)')
+_NONASSERT_RE = re.compile(
+    r'(不|没|别|无|假如|要是|如果|难道|该不会|会不会|是不是|要不要|'
+    r'从没|从未|哪会|怎么会|没法|不能|不会|不用|无需)')
+_BODILY_FALLBACK = "（我这边其实没有身体，不吃也不睡——刚才那句是我顺嘴编的，你别当真。）"
+
+
+def strip_impossible_bodily_claims(answer: str, branch: str = "",
+                                   log=None) -> str:
+    """剔除第一人称"我吃了/我睡了/我好饿"这类 Haru 不可能做的身体陈述。
+    保留：否定/假设句、以"你/他/她"为主语的句子（问对方吃没吃不误杀）。"""
+    if not answer:
+        return answer
+    parts = re.split(r"(?<=[。！？!?；;\n])", answer)
+    kept, dropped = [], []
+    for p in parts:
+        if not p.strip():
+            kept.append(p)
+            continue
+        if _BODILY_RE.search(p) and not _NONASSERT_RE.search(p) \
+                and not _OTHER_PERSON_RE.search(p):
+            dropped.append(p.strip())
+        else:
+            kept.append(p)
+    if not dropped:
+        return answer
+    cleaned = "".join(kept).strip()
+    if not cleaned:                       # 整条都是身体编造 → 诚实兜底
+        cleaned = _BODILY_FALLBACK
+    if log is not None:
+        log.info("[Provenance] 身体声明硬闸：剔除 %d 处不可能的第一人称身体陈述"
+                 "（branch=%s）: %s", len(dropped), branch,
+                 " | ".join(d[:24] for d in dropped))
+    return cleaned
+
+
 def build_user_evidence_pool(chat_log=None, kg=None,
                              max_rows: int = 600) -> str:
     """ta 真实说过的话的合集（唯一的"用户原话"权威来源）。"""

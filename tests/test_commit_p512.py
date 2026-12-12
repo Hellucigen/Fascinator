@@ -9,6 +9,7 @@ import os
 import sys
 import time
 import types
+from collections import deque
 
 _r = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, _r)
@@ -303,7 +304,10 @@ def _mk_cc_host(llm_func, material, ci):
     h.buffer = None
     h.channels = []
     h.action_manager = None
-    h._queue = []
+    # 生产 _queue 已是有界 deque（poll() 修复保留 maxlen）：桩须同型，
+    # 否则成功路径读 _queue.maxlen 直接炸。
+    h._queue = deque(maxlen=200)
+    h._queue_dropped = 0
     h._veto_fps = {}
     h._fail_fps = {}
     h._last_express_ts = 0.0
@@ -327,6 +331,16 @@ def _mk_cc_host(llm_func, material, ci):
     h.nlp = nlp
     # 被测的记账/退避方法用**生产实现**绑定到宿主（不是复刻逻辑）
     for _m in ("_register_veto_fp", "_register_fail_fp", "_fail_fp_pause"):
+        setattr(h, _m, types.MethodType(getattr(CC.ContinuousCognition, _m), h))
+    # P0-B 用户定向话题抑制（另一 agent 后加的闸，桩须同步）：空账是生产
+    # 默认态，_topic_suppression_hit 本体即返回 None；绑本体而非 lambda，
+    # 免得把"默认放行"复刻成桩逻辑、以后加账就测不到。
+    h._topic_suppressions = {}
+    h._topic_sup_lock = __import__("threading").Lock()
+    # 同批新增的两只闸：_leak_guard 输出边界哨兵（chat_log 桩已给），
+    # derive_self_facts 主体事实派生（只读 kg，调用处 try/except 兜底）。
+    for _m in ("_topic_suppression_hit", "_topic_fresh_progress",
+               "_leak_guard", "derive_self_facts"):
         setattr(h, _m, types.MethodType(getattr(CC.ContinuousCognition, _m), h))
     return h
 

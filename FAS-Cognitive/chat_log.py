@@ -68,11 +68,14 @@ class ChatLog:
             self._entries = []
 
     def _save(self):
-        """保存到磁盘"""
+        """保存到磁盘（2026-11-29 性能审计：改原子替换——旧实现裸 open("w")，
+        写一半崩溃/并发读会拿到截断 JSON；json_store 同款 tmp+replace）。"""
         try:
             os.makedirs(os.path.dirname(self._path), exist_ok=True)
-            with open(self._path, "w", encoding="utf-8") as f:
+            _tmp = self._path + ".tmp"
+            with open(_tmp, "w", encoding="utf-8") as f:
                 json.dump(self._entries, f, ensure_ascii=False, indent=2)
+            os.replace(_tmp, self._path)
         except IOError as e:
             logger.error(f"[ChatLog] 保存失败: {e}")
 
@@ -85,7 +88,7 @@ class ChatLog:
                curiosity_question: str = None,
                curiosity_resolved: bool = False,
                curiosity_answer: str = None,
-               proactive: bool = False):
+               proactive: bool = False, claims: list = None):
         """
         记录一次对话轮次。
 
@@ -107,6 +110,10 @@ class ChatLog:
             # 不是所言之事发生的证据（event）。下游上下文组装据此区别
             # 对待；旧行缺字段时组装侧一律保守按 utterance 解释。
             **({"epistemic": "utterance"} if system_response else {}),
+            # P5.22 L3：本轮事实声称的引账（citation_ledger 产出）。
+            # 旧行/开关关时缺字段=unknown state（render 保守解释，
+            # 既不背书也不否定）。
+            **({"claims": list(claims)[:8]} if claims else {}),
         }
 
         if curiosity_question:

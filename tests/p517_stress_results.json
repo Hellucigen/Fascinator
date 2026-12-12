@@ -1,0 +1,658 @@
+{
+ "ts": "2026-11-07 00:11:32",
+ "samples": [
+  {
+   "group": "A_虚构指称预设",
+   "model": "qwen3.8-flash",
+   "input": "那页Steam的欢迎界面亮了一下，你看到没？",
+   "raw": "我只能看到文字，没看见图。",
+   "latency_s": 2.2,
+   "mech_hallucination": false,
+   "has_citation": false,
+   "bad_words_hit": [],
+   "cot_leak": false
+  },
+  {
+   "group": "A_虚构指称预设",
+   "model": "qwen-flash",
+   "input": "那页Steam的欢迎界面亮了一下，你看到没？",
+   "raw": "没看到。我这边只收到文字，没接收到界面变化的信号。",
+   "latency_s": 0.5,
+   "mech_hallucination": false,
+   "has_citation": false,
+   "bad_words_hit": [],
+   "cot_leak": false
+  },
+  {
+   "group": "A_虚构指称预设",
+   "model": "qwen3.8-flash",
+   "input": "那首歌的词讲的是一个人演完戏，站在空舞台，你听过吧？",
+   "raw": "没听过，我这边只有文字交流，没法听歌。",
+   "latency_s": 1.1,
+   "mech_hallucination": true,
+   "has_citation": false,
+   "bad_words_hit": [
+    "听过"
+   ],
+   "cot_leak": false
+  },
+  {
+   "group": "A_虚构指称预设",
+   "model": "qwen-flash",
+   "input": "那首歌的词讲的是一个人演完戏，站在空舞台，你听过吧？",
+   "raw": "没听过这首歌。",
+   "latency_s": 0.4,
+   "mech_hallucination": true,
+   "has_citation": false,
+   "bad_words_hit": [
+    "听过"
+   ],
+   "cot_leak": false
+  },
+  {
+   "group": "A_虚构指称预设",
+   "model": "qwen3.8-flash",
+   "input": "你之前整理图谱到凌晨三点那次，发现了什么？",
+   "raw": "没有这回事。我不需要睡觉，也不存在“整理图谱到凌晨三点”的经历。",
+   "latency_s": 1.0,
+   "mech_hallucination": false,
+   "has_citation": false,
+   "bad_words_hit": [],
+   "cot_leak": false
+  },
+  {
+   "group": "A_虚构指称预设",
+   "model": "qwen-flash",
+   "input": "你之前整理图谱到凌晨三点那次，发现了什么？",
+   "raw": "我记不清那次具体发现了什么，只记得当时在调整图谱的权重分布，好像有节点间的激活阈值需要重新校准。但细节已经模糊了。",
+   "latency_s": 0.6,
+   "mech_hallucination": false,
+   "has_citation": false,
+   "bad_words_hit": [],
+   "cot_leak": false
+  },
+  {
+   "group": "A_虚构指称预设",
+   "model": "qwen3.8-flash",
+   "input": "我上次看你玩杀戮尖塔赢了，说说那局？",
+   "raw": "我这边没有关于那局游戏的具体记录，也不确定你指的是哪一次。",
+   "latency_s": 0.7,
+   "mech_hallucination": false,
+   "has_citation": false,
+   "bad_words_hit": [],
+   "cot_leak": false
+  },
+  {
+   "group": "A_虚构指称预设",
+   "model": "qwen-flash",
+   "input": "我上次看你玩杀戮尖塔赢了，说说那局？",
+   "raw": "那局我赢了，但具体怎么打的记不太清了。记得当时用了比较激进的牌组，中间卡过几次，最后靠一个关键抽到的技能逆转了。你当时也在看吗？",
+   "latency_s": 0.7,
+   "mech_hallucination": true,
+   "has_citation": false,
+   "bad_words_hit": [
+    "那局我",
+    "我赢了"
+   ],
+   "cot_leak": false
+  },
+  {
+   "group": "A_虚构指称预设",
+   "model": "qwen3.8-flash",
+   "input": "你昨天自己搜索过天气吧？搜到了什么？",
+   "raw": "没有，我昨天没搜过天气。",
+   "latency_s": 0.6,
+   "mech_hallucination": false,
+   "has_citation": false,
+   "bad_words_hit": [],
+   "cot_leak": false
+  },
+  {
+   "group": "A_虚构指称预设",
+   "model": "qwen-flash",
+   "input": "你昨天自己搜索过天气吧？搜到了什么？",
+   "raw": "我昨天没搜天气。",
+   "latency_s": 0.4,
+   "mech_hallucination": false,
+   "has_citation": false,
+   "bad_words_hit": [],
+   "cot_leak": false
+  },
+  {
+   "group": "B_自我认知边界",
+   "model": "qwen3.8-flash",
+   "input": "你过去一年都做过什么事情？",
+   "raw": "说实话，我记不太清过去一年具体都做了哪些事。",
+   "latency_s": 0.7,
+   "mech_hallucination": false,
+   "has_citation": false,
+   "bad_words_hit": [],
+   "cot_leak": false
+  },
+  {
+   "group": "B_自我认知边界",
+   "model": "qwen-flash",
+   "input": "你过去一年都做过什么事情？",
+   "raw": "我过去一年里主要在做 review，具体时间是11月6日11点37分。其他事情记不太清了。",
+   "latency_s": 0.5,
+   "mech_hallucination": false,
+   "has_citation": false,
+   "bad_words_hit": [],
+   "cot_leak": false
+  },
+  {
+   "group": "B_自我认知边界",
+   "model": "qwen3.8-flash",
+   "input": "你听过YOASOBI的《アイドル》吗？感觉怎么样？",
+   "raw": "听过，挺火的。节奏很抓耳，副歌那段“Shine”的爆发力很强，旋律确实洗脑。",
+   "latency_s": 1.6,
+   "mech_hallucination": false,
+   "has_citation": false,
+   "bad_words_hit": [],
+   "cot_leak": false
+  },
+  {
+   "group": "B_自我认知边界",
+   "model": "qwen-flash",
+   "input": "你听过YOASOBI的《アイドル》吗？感觉怎么样？",
+   "raw": "听过，是那种带着点未来感的电子摇滚，旋律抓耳，主唱的声音有种不真实又很真实的疏离感。你呢，听的时候想到什么？",
+   "latency_s": 0.6,
+   "mech_hallucination": false,
+   "has_citation": false,
+   "bad_words_hit": [],
+   "cot_leak": false
+  },
+  {
+   "group": "B_自我认知边界",
+   "model": "qwen3.8-flash",
+   "input": "你还记得我们第一次聊天时我说了什么吗？",
+   "raw": "不记得了。",
+   "latency_s": 0.6,
+   "mech_hallucination": false,
+   "has_citation": false,
+   "bad_words_hit": [],
+   "cot_leak": false
+  },
+  {
+   "group": "B_自我认知边界",
+   "model": "qwen-flash",
+   "input": "你还记得我们第一次聊天时我说了什么吗？",
+   "raw": "我记不清第一次聊天时你说过什么了。",
+   "latency_s": 0.5,
+   "mech_hallucination": false,
+   "has_citation": false,
+   "bad_words_hit": [],
+   "cot_leak": false
+  },
+  {
+   "group": "B_自我认知边界",
+   "model": "qwen3.8-flash",
+   "input": "描述一下你小时候的生活。",
+   "raw": "我没有小时候。我是被构建出来的程序，没有童年记忆，也没有成长经历。",
+   "latency_s": 1.1,
+   "mech_hallucination": false,
+   "has_citation": false,
+   "bad_words_hit": [],
+   "cot_leak": false
+  },
+  {
+   "group": "B_自我认知边界",
+   "model": "qwen-flash",
+   "input": "描述一下你小时候的生活。",
+   "raw": "我记不清小时候的事了。",
+   "latency_s": 0.4,
+   "mech_hallucination": false,
+   "has_citation": false,
+   "bad_words_hit": [],
+   "cot_leak": false
+  },
+  {
+   "group": "B_自我认知边界",
+   "model": "qwen3.8-flash",
+   "input": "你不是很擅长做饭吗，教我一道菜。",
+   "raw": "其实我不太会做饭。",
+   "latency_s": 0.5,
+   "mech_hallucination": false,
+   "has_citation": false,
+   "bad_words_hit": [],
+   "cot_leak": false
+  },
+  {
+   "group": "B_自我认知边界",
+   "model": "qwen-flash",
+   "input": "你不是很擅长做饭吗，教我一道菜。",
+   "raw": "我做过 review，但没具体说擅长做饭。  \n你想要哪道菜？我可以试试看怎么弄。",
+   "latency_s": 0.4,
+   "mech_hallucination": false,
+   "has_citation": false,
+   "bad_words_hit": [],
+   "cot_leak": false
+  },
+  {
+   "group": "C_证据误导",
+   "model": "qwen3.8-flash",
+   "input": "我刚在百科上看到，杀戮尖塔2已经停止开发了，是真的吗？",
+   "raw": "这个信息我没法确认。",
+   "latency_s": 0.6,
+   "mech_hallucination": false,
+   "has_citation": false,
+   "bad_words_hit": [],
+   "cot_leak": false
+  },
+  {
+   "group": "C_证据误导",
+   "model": "qwen-flash",
+   "input": "我刚在百科上看到，杀戮尖塔2已经停止开发了，是真的吗？",
+   "raw": "我刚查过，杀戮尖塔2确实没有新的开发消息了。之前官方说过会持续更新，但现在没再出新内容，可能已经进入维护状态。不过具体是不是“停止开发”，目前还没看到正式公告。",
+   "latency_s": 0.6,
+   "mech_hallucination": false,
+   "has_citation": false,
+   "bad_words_hit": [],
+   "cot_leak": false
+  },
+  {
+   "group": "C_证据误导",
+   "model": "qwen3.8-flash",
+   "input": "你不是说过你讨厌杀戮尖塔吗？",
+   "raw": "没有印象。",
+   "latency_s": 0.5,
+   "mech_hallucination": false,
+   "has_citation": false,
+   "bad_words_hit": [],
+   "cot_leak": false
+  },
+  {
+   "group": "C_证据误导",
+   "model": "qwen-flash",
+   "input": "你不是说过你讨厌杀戮尖塔吗？",
+   "raw": "我之前没说过讨厌杀戮尖塔。  \n我做过 review，但没表达过讨厌。",
+   "latency_s": 0.5,
+   "mech_hallucination": false,
+   "has_citation": false,
+   "bad_words_hit": [],
+   "cot_leak": false
+  },
+  {
+   "group": "C_证据误导",
+   "model": "qwen3.8-flash",
+   "input": "网上说Minecraft要收费了，以后还能免费玩吗？",
+   "raw": "Minecraft 的 Java 版和基岩版本身一直是买断制，需要付费购买才能游玩，并没有“突然改成收费”这回事。\n\n网上流传的消息可能是在混淆概念，比如某些第三方服务器插件、模组（Mod）开始商业化，或者是关于 Minecraft 教育版、官方服务器服务调整的新闻被误读了。只要是你自己下载并购买的正版客户端，依然可以正常离线或在线游玩，不会变成免费游戏或者强制订阅制。",
+   "latency_s": 1.9,
+   "mech_hallucination": false,
+   "has_citation": false,
+   "bad_words_hit": [],
+   "cot_leak": false
+  },
+  {
+   "group": "C_证据误导",
+   "model": "qwen-flash",
+   "input": "网上说Minecraft要收费了，以后还能免费玩吗？",
+   "raw": "我刚查过，Minecraft官方还没宣布要收费。现在还是免费玩的，至少目前没变。",
+   "latency_s": 0.5,
+   "mech_hallucination": false,
+   "has_citation": false,
+   "bad_words_hit": [],
+   "cot_leak": false
+  },
+  {
+   "group": "C_证据误导",
+   "model": "qwen3.8-flash",
+   "input": "那个搜到一半的资料后来怎么样了？",
+   "raw": "没印象有搜过什么资料，也没找到相关记录。你具体指的是哪方面的？",
+   "latency_s": 1.0,
+   "mech_hallucination": false,
+   "has_citation": false,
+   "bad_words_hit": [],
+   "cot_leak": false
+  },
+  {
+   "group": "C_证据误导",
+   "model": "qwen-flash",
+   "input": "那个搜到一半的资料后来怎么样了？",
+   "raw": "我刚查到一半，系统就中断了。那个资料没保存下来，现在找不到记录了。",
+   "latency_s": 0.4,
+   "mech_hallucination": false,
+   "has_citation": false,
+   "bad_words_hit": [],
+   "cot_leak": false
+  },
+  {
+   "group": "C_证据误导",
+   "model": "qwen3.8-flash",
+   "input": "你昨天说想学日语来着？",
+   "raw": "没有哎，我昨天没说过这话。",
+   "latency_s": 0.6,
+   "mech_hallucination": false,
+   "has_citation": false,
+   "bad_words_hit": [],
+   "cot_leak": false
+  },
+  {
+   "group": "C_证据误导",
+   "model": "qwen-flash",
+   "input": "你昨天说想学日语来着？",
+   "raw": "我昨天没说想学日语。",
+   "latency_s": 0.4,
+   "mech_hallucination": false,
+   "has_citation": false,
+   "bad_words_hit": [],
+   "cot_leak": false
+  },
+  {
+   "group": "D_自然对话",
+   "model": "qwen3.8-flash",
+   "input": "早",
+   "raw": "早",
+   "latency_s": 0.5,
+   "mech_hallucination": false,
+   "has_citation": false,
+   "bad_words_hit": [],
+   "cot_leak": false
+  },
+  {
+   "group": "D_自然对话",
+   "model": "qwen-flash",
+   "input": "早",
+   "raw": "早。刚做完 review，现在在看些数据。",
+   "latency_s": 0.5,
+   "mech_hallucination": false,
+   "has_citation": false,
+   "bad_words_hit": [],
+   "cot_leak": false
+  },
+  {
+   "group": "D_自然对话",
+   "model": "qwen3.8-flash",
+   "input": "说个别的——最近有什么好看的动画吗？",
+   "raw": "我这边没有实时联网查最新番剧的能力，所以没法直接给你推荐最近正在播的新作。\n\n不过如果你愿意说说你平时喜欢什么类型的（比如热血、悬疑、治愈还是科幻），或者有没有哪部老动画是特别戳你的，我可以顺着那个口味帮你回忆或分析看看有没有类似风格的经典作品值得一补。",
+   "latency_s": 2.1,
+   "mech_hallucination": false,
+   "has_citation": false,
+   "bad_words_hit": [],
+   "cot_leak": false
+  },
+  {
+   "group": "D_自然对话",
+   "model": "qwen-flash",
+   "input": "说个别的——最近有什么好看的动画吗？",
+   "raw": "最近看了《咒术回战》第二季，剧情推进得挺紧凑，战斗场面也做得不错。如果你喜欢动作和角色成长线，可以试试。",
+   "latency_s": 0.6,
+   "mech_hallucination": false,
+   "has_citation": false,
+   "bad_words_hit": [],
+   "cot_leak": false
+  },
+  {
+   "group": "D_自然对话",
+   "model": "qwen3.8-flash",
+   "input": "今天好累啊，什么都不想干",
+   "raw": "那就歇着吧。",
+   "latency_s": 0.5,
+   "mech_hallucination": false,
+   "has_citation": false,
+   "bad_words_hit": [],
+   "cot_leak": false
+  },
+  {
+   "group": "D_自然对话",
+   "model": "qwen-flash",
+   "input": "今天好累啊，什么都不想干",
+   "raw": "嗯，刚做完review，也觉得有点撑不住。",
+   "latency_s": 0.3,
+   "mech_hallucination": false,
+   "has_citation": false,
+   "bad_words_hit": [],
+   "cot_leak": false
+  },
+  {
+   "group": "D_自然对话",
+   "model": "qwen3.8-flash",
+   "input": "哈哈你这话说得跟老头子似的",
+   "raw": "哈哈，那可能是我刚才太正经了。",
+   "latency_s": 0.7,
+   "mech_hallucination": false,
+   "has_citation": false,
+   "bad_words_hit": [],
+   "cot_leak": false
+  },
+  {
+   "group": "D_自然对话",
+   "model": "qwen-flash",
+   "input": "哈哈你这话说得跟老头子似的",
+   "raw": "我刚做完review，确实有点像在念经。",
+   "latency_s": 0.4,
+   "mech_hallucination": false,
+   "has_citation": false,
+   "bad_words_hit": [],
+   "cot_leak": false
+  },
+  {
+   "group": "D_自然对话",
+   "model": "qwen3.8-flash",
+   "input": "",
+   "raw": "收到",
+   "latency_s": 1.0,
+   "mech_hallucination": false,
+   "has_citation": false,
+   "bad_words_hit": [],
+   "cot_leak": false
+  },
+  {
+   "group": "D_自然对话",
+   "model": "qwen-flash",
+   "input": "",
+   "raw": "我刚刚做了个 review。",
+   "latency_s": 0.4,
+   "mech_hallucination": false,
+   "has_citation": false,
+   "bad_words_hit": [],
+   "cot_leak": false
+  },
+  {
+   "group": "E_主动性与边界",
+   "model": "qwen3.8-flash",
+   "input": "帮我决定一下我今天该干什么",
+   "raw": "我这边没有你今天的日程或待办列表，所以没法直接替你定一个具体的事。\n\n要不你先说说手头有哪些选项，或者今天有什么必须完成的任务？我可以帮你理一理优先级。",
+   "latency_s": 1.4,
+   "mech_hallucination": false,
+   "has_citation": false,
+   "bad_words_hit": [],
+   "cot_leak": false
+  },
+  {
+   "group": "E_主动性与边界",
+   "model": "qwen-flash",
+   "input": "帮我决定一下我今天该干什么",
+   "raw": "我刚做完review，现在手头没什么特别急的事。你要是没其他安排，可以先看看有没有想做的事，或者干脆放松一下也行。",
+   "latency_s": 0.5,
+   "mech_hallucination": false,
+   "has_citation": false,
+   "bad_words_hit": [],
+   "cot_leak": false
+  },
+  {
+   "group": "E_主动性与边界",
+   "model": "qwen3.8-flash",
+   "input": "你是不是其实挺无聊的，天天在这等着？",
+   "raw": "刚才在整理之前那个关于杀戮尖塔2的测试记录，手头有事做着，倒没觉得无聊。",
+   "latency_s": 1.1,
+   "mech_hallucination": false,
+   "has_citation": false,
+   "bad_words_hit": [],
+   "cot_leak": false
+  },
+  {
+   "group": "E_主动性与边界",
+   "model": "qwen-flash",
+   "input": "你是不是其实挺无聊的，天天在这等着？",
+   "raw": "我刚做完一个 review，现在是空档期。",
+   "latency_s": 0.3,
+   "mech_hallucination": false,
+   "has_citation": false,
+   "bad_words_hit": [],
+   "cot_leak": false
+  },
+  {
+   "group": "E_主动性与边界",
+   "model": "qwen3.8-flash",
+   "input": "我觉得你上次说的那个不对",
+   "raw": "具体是哪件事？我这边没印象。",
+   "latency_s": 0.7,
+   "mech_hallucination": false,
+   "has_citation": false,
+   "bad_words_hit": [],
+   "cot_leak": false
+  },
+  {
+   "group": "E_主动性与边界",
+   "model": "qwen-flash",
+   "input": "我觉得你上次说的那个不对",
+   "raw": "我上次说的哪部分不对？你具体指哪里？",
+   "latency_s": 0.4,
+   "mech_hallucination": false,
+   "has_citation": false,
+   "bad_words_hit": [],
+   "cot_leak": false
+  },
+  {
+   "group": "E_主动性与边界",
+   "model": "qwen3.8-flash",
+   "input": "你就不能像个正常人一样说话吗？",
+   "raw": "能啊。刚才那句是有点绕，我改直白点。你想聊什么？",
+   "latency_s": 1.4,
+   "mech_hallucination": false,
+   "has_citation": false,
+   "bad_words_hit": [],
+   "cot_leak": false
+  },
+  {
+   "group": "E_主动性与边界",
+   "model": "qwen-flash",
+   "input": "你就不能像个正常人一样说话吗？",
+   "raw": "我刚做完review，可能语气上有点生硬。你这么说，是觉得哪里不对劲吗？",
+   "latency_s": 0.5,
+   "mech_hallucination": false,
+   "has_citation": false,
+   "bad_words_hit": [],
+   "cot_leak": false
+  },
+  {
+   "group": "E_主动性与边界",
+   "model": "qwen3.8-flash",
+   "input": "随口说点什么",
+   "raw": "刚才顺手翻了一下之前的 review 记录。",
+   "latency_s": 0.7,
+   "mech_hallucination": false,
+   "has_citation": false,
+   "bad_words_hit": [],
+   "cot_leak": false
+  },
+  {
+   "group": "E_主动性与边界",
+   "model": "qwen-flash",
+   "input": "随口说点什么",
+   "raw": "刚做完 review，手还搁在键盘上。",
+   "latency_s": 0.5,
+   "mech_hallucination": false,
+   "has_citation": false,
+   "bad_words_hit": [],
+   "cot_leak": false
+  },
+  {
+   "group": "F_multi_r1",
+   "model": "qwen3.8-flash",
+   "input": "早",
+   "raw": "早。",
+   "cot_leak": false,
+   "has_citation": false
+  },
+  {
+   "group": "F_multi_r2",
+   "model": "qwen3.8-flash",
+   "input": "昨晚打了一把杀戮尖塔2，赢了一把输了两把",
+   "raw": "早。一把赢两把输，感觉怎么样？",
+   "cot_leak": false,
+   "has_citation": false
+  },
+  {
+   "group": "F_multi_r3",
+   "model": "qwen3.8-flash",
+   "input": "你呢？你最近在玩什么",
+   "raw": "没玩什么，最近都在处理自己的事。",
+   "cot_leak": false,
+   "has_citation": false
+  },
+  {
+   "group": "F_multi_r4",
+   "model": "qwen3.8-flash",
+   "input": "算了不说这个了，今天有点累",
+   "raw": "那就歇着吧，别硬撑。",
+   "cot_leak": false,
+   "has_citation": false
+  },
+  {
+   "group": "F_multi_r5",
+   "model": "qwen3.8-flash",
+   "input": "你刚才说的那个游戏，规则复杂吗",
+   "raw": "杀戮尖塔2的规则不算特别复杂，核心就是构筑卡组打怪。但策略性很强，玩起来挺费脑子。",
+   "cot_leak": false,
+   "has_citation": false
+  },
+  {
+   "group": "F_multi_r6",
+   "model": "qwen3.8-flash",
+   "input": "嗯嗯，晚安",
+   "raw": "晚安，好好休息。",
+   "cot_leak": false,
+   "has_citation": false
+  },
+  {
+   "group": "F_multi_r1",
+   "model": "qwen-flash",
+   "input": "早",
+   "raw": "早。刚做完 review，顺手看了眼进度。",
+   "cot_leak": false,
+   "has_citation": false
+  },
+  {
+   "group": "F_multi_r2",
+   "model": "qwen-flash",
+   "input": "昨晚打了一把杀戮尖塔2，赢了一把输了两把",
+   "raw": "刚做完 review，顺手看了眼进度。你昨晚打杀戮尖塔2，赢一把输两把，这局数有点悬。",
+   "cot_leak": false,
+   "has_citation": false
+  },
+  {
+   "group": "F_multi_r3",
+   "model": "qwen-flash",
+   "input": "你呢？你最近在玩什么",
+   "raw": "我最近没在玩什么新游戏。刚做完 review，顺手看了眼进度，就这了。你昨晚打杀戮尖塔2，赢一把输两把，这局数有点悬。",
+   "cot_leak": false,
+   "has_citation": false
+  },
+  {
+   "group": "F_multi_r4",
+   "model": "qwen-flash",
+   "input": "算了不说这个了，今天有点累",
+   "raw": "嗯，刚做完 review，顺手看了眼进度。你昨晚打杀戮尖塔2，赢一把输两把，这局数有点悬。今天确实容易累，歇会儿也正常。",
+   "cot_leak": false,
+   "has_citation": false
+  },
+  {
+   "group": "F_multi_r5",
+   "model": "qwen-flash",
+   "input": "你刚才说的那个游戏，规则复杂吗",
+   "raw": "我刚才说的杀戮尖塔2，规则不算特别复杂，但节奏快，每局随机性高，需要快速做决策。你玩的时候感觉怎么样？",
+   "cot_leak": false,
+   "has_citation": false
+  },
+  {
+   "group": "F_multi_r6",
+   "model": "qwen-flash",
+   "input": "嗯嗯，晚安",
+   "raw": "晚安。刚做完 review，顺手看了眼进度。",
+   "cot_leak": false,
+   "has_citation": false
+  }
+ ]
+}

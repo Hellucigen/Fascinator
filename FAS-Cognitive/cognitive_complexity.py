@@ -106,3 +106,21 @@ def estimate_complexity(text: str, graph_known_terms: int = 0) -> dict:
         "components": comps,
         "reasons": reasons,
     }
+
+
+# ── P5.21 统一材料路由（"短问和长问一样"）────────────────────
+# 用户决策 2026-11-06：被动短答与长问吃同一份认知材料（L2 全编译），
+# answer_short/L1 薄编译只保留给"动作已开始、先行动后回复"的快路径
+# ——那里极简低延迟有真实语义（证据状态不许说成完成）。
+# 纯话语短输入不再进入材料真空（P5.20.1 审计实锤：L1 真空 × 问题
+# 预设 = 无据编造的主要发生地）。
+def l1_short_allowed(config: dict, has_action_evidence: bool) -> bool:
+    """是否仍走 L1 短回应快路径。
+    l1_unified_material=False → 旧行为（一律允许）；
+    开启（默认）→ 仅动作证据在场时允许，纯话语走 L2 全材料。"""
+    try:
+        if not bool((config or {}).get("l1_unified_material", True)):
+            return True
+    except Exception:
+        return True
+    return bool(has_action_evidence)

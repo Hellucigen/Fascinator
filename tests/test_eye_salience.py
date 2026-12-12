@@ -155,8 +155,14 @@ kg2_result = {"items": [item("测试屏幕内容一", 0.9)], "count": 1,
 node_id = inject_observation(kg2, kg2_result)
 new_nodes = set(kg2.nodes) - set(["看屏幕", "Self"]) if "Self" in kg2.nodes \
     else set(kg2.nodes) - {"看屏幕"}
-check("10 注入只新增一个 eye_text_* 节点（+无逐词节点）",
-      node_id and node_id.startswith("eye_text_") and len(new_nodes) == 1,
+# P0 时间链设计后：观察=情景记忆 → anchor_episode 建 共享时段桶锚
+# （时点_<日>_<段>），每事一节点已成历史。防爆炸精神保留：
+# 除 eye_text 本体+时段桶锚外零新增（仍无逐词节点）。
+_extra = new_nodes - {node_id}
+_tb = [x for x in _extra if str(x).startswith("时点_")]
+check("10 注入一个 eye_text_* + 时段桶锚（无逐词节点）",
+      node_id and node_id.startswith("eye_text_")
+      and len(_extra) == len(_tb) and len(_tb) <= 1,
       str(new_nodes))
 check("10' payload 携带方位/置信度/显著性证据",
       "evidence" in (kg2.nodes[node_id].extra_attrs["texts"][0])

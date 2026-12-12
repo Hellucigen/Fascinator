@@ -97,6 +97,7 @@ def test_read_dormant_then_reads_with_facts():
         assert fact and fact[0].dst == "已上线", \
             "规则抽取链路复用应产出 具有-已上线"
         assert st["self_read"]["seen"]
+        assert st["read"]["last_ts"] > 0      # MIN_GAP 凭据必须落盘
         r2 = activities.read_beat(ctx, st)
         assert r2["result"] == "nothing_new"        # 读完不重复吃
     finally:

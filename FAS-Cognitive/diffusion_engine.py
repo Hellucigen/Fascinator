@@ -45,6 +45,7 @@ import time
 import logging
 import traceback
 import heapq
+from collections import deque
 
 from graph_model import KnowledgeGraph, Node, Edge, now_str
 
@@ -180,7 +181,9 @@ class DiffusionEngine:
                 self._active_edges.add(_e)
 
         self.action_queue = []
-        self.execution_log = []
+        # 无界结构上限（2026-11-29 性能审计）：动作执行痕（含 output 全文）
+        # 旧为无界 list，长跑线性增长。有界环保留近期窗口，语义（观测）不变。
+        self.execution_log = deque(maxlen=200)
         self._last_reflection_time = 0.0
         self._last_thought_time = 0.0
         self._last_preference_decay_time = 0.0
@@ -226,6 +229,11 @@ class DiffusionEngine:
         """记录节点在本轮被点亮（种子激活 / 接收传播）。"""
         self._lit_seq += 1
         self._last_lit[node_id] = self._lit_seq
+        # 无界结构上限（2026-11-29 性能审计）：点亮序只用于 topk tie-break
+        # （越新越优先）——超限时保留最近一半，排序语义不变，内存有界。
+        if len(self._last_lit) > 120000:
+            keep = sorted(self._last_lit.items(), key=lambda kv: -kv[1])[:60000]
+            self._last_lit = dict(keep)
 
     # ── 认知锁门控 ────────────────────────────────────────
 
@@ -559,7 +567,19 @@ class DiffusionEngine:
         """级联扩散（标准 spreading activation 物理，用户 2026-10-15 指定）：
         目标 += 源激活 × 边权 × 类别增益；源不损耗；push < min_spread 截断。
         方向：semantic/emotional 类别与 相关/关联/同一/关于/涉及/参与/交互
-        视为双向；其余类别按 src→dst 正向。"""
+        视为双向；其余类别按 src→dst 正向。
+        安全覆盖（2026-11-29 性能审计）：本路径每步对**全边表**做 frontier×E
+        遍历（A 组审计确认 O(F×E) 且无 fire-once）——STS2 私图（~千级边）
+        是其设计规模；主图（19.4 万边）误启用会造成步级灾难。此处加规模
+        告警（一次），不改变数学。"""
+        if not getattr(self, "_cascade_warned", False) and \
+                len(self.kg.edges) > 30000:
+            self._cascade_warned = True
+            logging.getLogger(__name__).warning(
+                "[Diffusion] cascade 模式运行在 %d 条边的图上——该路径为"
+                " O(F×E)/步，STS2 私图规模设计；主图启用将造成步级卡顿"
+                "（如需主图级联，请先评估 fire-once/前沿化改造）",
+                len(self.kg.edges))
         min_spread = float(self.config.get("min_spread_threshold", 0.01))
         try:
             from graph_schema import _RELATION_PROPAGATION as _rp
@@ -641,7 +661,11 @@ class DiffusionEngine:
                     # 0.3 的真实情景内容全部挤出。与 active_snapshot 的
                     # 既有过滤语义对齐：结构件可参与扩散，不作认知输出）
                     and getattr(self.kg.nodes[nid], "label", "")
-                    not in ("infrastructure", "procedural")]
+                    not in ("infrastructure", "procedural")
+                    # ABR-1（2026-11-29）：superseded = 认知影响力已撤销，
+                    # 不得继续占据 Top-K 注意力输出（历史保留在图/召回中）
+                    and (self.kg.nodes[nid].extra_attrs or {}).get(
+                        "epistemic") != "superseded"]
             top_nodes = heapq.nlargest(
                 k,
                 pool,
@@ -824,9 +848,15 @@ class DiffusionEngine:
                     if not node_name:
                         continue
 
-                    if node_name in self.name_to_node:
+                    # 索引回退（M3 2026-11-21）：name_to_node 由启动/reattach
+                    # 时机决定，运行期新建节点（grow 实体/归纳规律等）未注册
+                    # 时会静默失活——实测新实体补激活与规律触发都因此落空。
+                    # 回退查权威 kg.nodes。
+                    node = self.name_to_node.get(node_name) or (
+                        self.kg.nodes.get(node_name)
+                        if self.kg is not None else None)
 
-                        node = self.name_to_node[node_name]
+                    if node is not None:
 
                         # ── 锁介入点 1/5：节点激活前（blocking 锁）──
                         # 被阻塞的对象不参与扩散，因此连种子激活都不给：
@@ -1052,9 +1082,10 @@ class DiffusionEngine:
         if str(self.config.get("diffusion_mode", "")).lower() == "cascade":
             return self._cascade_step()
 
-        # 全局回退参数
-        fallback_beta = self.config.get("beta_spread", 1.0)
-        fallback_cap = self.config.get("activation_max", 5.0)
+        # 全局回退参数：β/cap 的 config 兜底不在这里——`_space_rules()`（第 540 行）
+        # 已按 graph_space 逐空间解析 beta_spread / activation_max。
+        # 2026-11-04 删：此处曾把两者读进 fallback_beta / fallback_cap 后从不使用，
+        # 属重构遗留的死赋值（读起来像"全局兜底生效"，实际是空转）。
         min_spread = float(self._mod(
             "diffusion.min_spread",
             self.config.get("min_spread_threshold", 0.01)))
@@ -1132,24 +1163,21 @@ class DiffusionEngine:
                 inhibited_sum = 0.0    # 负贡献绝对值合计（观测用）
 
                 # 正向传播（src → dst）
-                total_w = sum(w for w in (self._edge_w_eff(e) for e in out_edges
-                                          if not self._edge_is_blocked(e))
-                              if w > 0)
+                # O6-常数因子（2026-11-29 性能审计）：每边只算一次
+                # _edge_w_eff/_edge_is_blocked（旧实现正向 3 次 + 反向 3 次）。
+                out_calc = [(e, self._edge_w_eff(e))
+                            for e in out_edges if not self._edge_is_blocked(e)]
+                total_w = sum(w for _e, w in out_calc if w > 0)
                 # ── 抑制分母修复（L1-DFU-01，见 PATCH_LOG）──
                 # 旧实现：`if total_w > 0` 守卫整个边循环——纯抑制节点（出
                 # 边全负）total_w==0 → 负贡献分支随循环一起被跳过，抑制量
                 # 永远不发射（目标只吃自然衰减）。混合节点（正负边共存）
                 # 的负贡献分母是 total_w。新分母：有正边时保持 total_w
                 #（混合语义逐位不变），纯负时按 Σ|w| 归一向各目标分配。
-                total_abs_neg = sum(-w for w in
-                                    (self._edge_w_eff(e) for e in out_edges
-                                     if not self._edge_is_blocked(e)) if w < 0)
+                total_abs_neg = sum(-w for _e, w in out_calc if w < 0)
                 denom = total_w if total_w > 0 else total_abs_neg
                 if denom > 0:
-                    for edge in out_edges:
-                        if self._edge_is_blocked(edge):
-                            continue
-                        w_eff = self._edge_w_eff(edge)
+                    for edge, w_eff in out_calc:
                         # ── 关系类别感知增益 ──
                         edge_cat = getattr(edge, "relation_category", "semantic_relation")
                         gain = self._rel_rules(edge_cat).get("gain", 1.0)
@@ -1171,19 +1199,15 @@ class DiffusionEngine:
                 inhibited_energy += inhibited_sum
 
                 # 反向传播（dst → src）：回溯入边，强度为正向的一半
-                total_w_in = sum(w for w in (self._edge_w_eff(e) for e in in_edges
-                                             if not self._edge_is_blocked(e))
-                                 if w > 0)
+                # O6-常数因子（反向同款预计算）
+                in_calc = [(e, self._edge_w_eff(e))
+                           for e in in_edges if not self._edge_is_blocked(e)]
+                total_w_in = sum(w for _e, w in in_calc if w > 0)
                 # L1-DFU-01 同修（反向）：纯抑制入边集也按 Σ|w| 归一发射
-                total_abs_neg_in = sum(-w for w in
-                                       (self._edge_w_eff(e) for e in in_edges
-                                        if not self._edge_is_blocked(e)) if w < 0)
+                total_abs_neg_in = sum(-w for _e, w in in_calc if w < 0)
                 denom_in = total_w_in if total_w_in > 0 else total_abs_neg_in
                 if denom_in > 0:
-                    for edge in in_edges:
-                        if self._edge_is_blocked(edge):
-                            continue
-                        w_eff = self._edge_w_eff(edge)
+                    for edge, w_eff in in_calc:
                         gain = self._rel_rules(
                             getattr(edge, "relation_category", "semantic_relation")
                         ).get("gain", 1.0)
@@ -1426,7 +1450,8 @@ class DiffusionEngine:
                         if e2.relation == "状态项":
                             ctx.add(e2.dst)      # 具身状态槽位
         except Exception:
-            pass
+            logger.debug("[Diffuse] 活动上下文读取失败（本拍按空集）",
+                         exc_info=True)
         self._activity_context = ctx
 
     def diffuse_round(self, max_steps: int = None):
@@ -1586,7 +1611,7 @@ class DiffusionEngine:
 
         # ── 优先使用 Action 注册表 ──
         try:
-            from Action import get_action_func
+            from action_registry import get_action_func
             func = get_action_func(node_id)
             if func is not None:
                 import io

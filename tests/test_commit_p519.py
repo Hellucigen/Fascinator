@@ -153,7 +153,7 @@ check("M2-4 组装头部含认识状态注记（'不证明所说内容真的发�
       out and isinstance(out, list)
       and any("不证明所说内容真的" in str(ln) for ln in out))
 check("M2-5 幻觉回复句仍在'我答'行但受注记管辖（内容保留=对话连续性）",
-      any("我答：" in str(ln) for ln in out))
+      any(("我回答过：" in str(ln)) for ln in out))   # P5.28：行格式改引号记录式，内容仍在
 check("M2-6 主动行维持占位机制不回归（不回喂原文）",
       not any(("我主动说过" in str(ln) and "树梢" in str(ln)) for ln in out))
 os.remove(_tmp)

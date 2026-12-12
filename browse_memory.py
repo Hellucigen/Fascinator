@@ -22,6 +22,7 @@
 置信提升，不新建边。
 """
 import re
+import time
 
 # 提取阶段（互斥递进；"看过"≠"读过"≠"已抽取"≠"已整合"）
 STAGE_SEEN = "seen_title_only"          # 只有标题（页面没打开/正文没抓到）
@@ -146,14 +147,28 @@ def extract_facts_rules(title, snippet, rejects=None):
     return facts, ([s] + entities)
 
 
-def _upsert_entity(kg, engine, name, url, fuzzy_match, seen_ids):
-    """实体对齐：先过 fuzzy_match（完全/别名/边界安全档），未命中才新建。
+def _upsert_entity(kg, engine, name, url, fuzzy_match, seen_ids,
+                   semantic_match=None, _sem_cache=None):
+    """实体对齐：先过 fuzzy_match（完全/别名/边界安全档），再过
+    **语义级查重**（2026-11-11 治理：fuzzy 是字符串级，"Claude Fable
+    5.2"与已有"Claude Fable"各建各的——节点膨胀与 83%/17% 覆盖错配
+    的根因之一；embedding 命中已有概念即归并不新建），未命中才新建。
     新建：declarative-semantic、低权重、低置信、带来源。"""
     if not name or len(seen_ids) > 40:
         return None
     mapped = fuzzy_match(name) if fuzzy_match else name
     if kg.get_node(mapped) is not None:
         return mapped
+    if semantic_match is not None:
+        try:
+            if _sem_cache is None:
+                _al = semantic_match(name)
+            else:
+                _al = _sem_cache.setdefault(name, semantic_match(name))
+        except Exception:
+            _al = None
+        if _al and str(_al) in kg.nodes and str(_al) != name:
+            return str(_al)
     from graph_model import Node
     if kg.get_node(name) is None:
         ok = kg.add_node(Node(
@@ -177,7 +192,7 @@ def _fact_edge_key(kg, s, rel, o):
 
 def consolidate_browse_memory(kg, engine, exp_id, url, title, snippet,
                               page_ok, fuzzy_match=None,
-                              deep_extractor=None):
+                              deep_extractor=None, semantic_match=None):
     """一条浏览经历的结构化整合（幂等）。
     返回 {"stage","facts":[...],"entities":[...],"skipped":[原因...]}。"""
     exp = kg.get_node(exp_id)
@@ -216,7 +231,7 @@ def consolidate_browse_memory(kg, engine, exp_id, url, title, snippet,
     made, seen_ids = [], set()
     for name in entities:
         e = _upsert_entity(kg, engine, str(name)[:24], url, fuzzy_match,
-                           seen_ids)
+                           seen_ids, semantic_match=semantic_match)
         if e:
             seen_ids.add(e)
             # 代词映射不认人：第三方文本里的"我们/我"不是我们的用户/自我
@@ -232,7 +247,8 @@ def consolidate_browse_memory(kg, engine, exp_id, url, title, snippet,
         s = _upsert_entity(kg, engine, f["s"][:24], url, fuzzy_match,
                            seen_ids)
         o = _upsert_entity(kg, engine, f["o"][:24] if f["rel"] in
-                           ("类型",) else f["o"], url, fuzzy_match, seen_ids)
+                           ("类型",) else f["o"], url, fuzzy_match, seen_ids,
+                           semantic_match=semantic_match)
         o = o or (f["o"] if kg.get_node(f["o"]) is None else f["o"])
         if not s:
             skipped.append("主体无法对齐: %s" % f["s"])
@@ -349,3 +365,312 @@ def withdraw_experience_support(kg, exp_id):
             demoted.append("%s-[%s]->%s" % (e.src, e.relation, e.dst))
         e.extra_attrs = xa
     return demoted
+
+
+def absorb_entity_clues(kg, engine, exp_id, clues, fuzzy_match=None,
+                        semantic_match=None, max_items=8,
+                        deep_extractor=None):
+    """体验层"见新即学"轻量入口（2026-11-11 知识治理）。
+
+    browse 页面级整合有完整版 consolidate_browse_memory（facts+证据集）；
+    晨报/N2 生词/卡组笔记这类**摘要型体验**缺实体沉淀——本函数把线索
+    [(title, snippet, url), ...] 的实体经 fuzzy→语义查重→对齐 upsert，
+    并挂 体验—涉及→实体 边（来源边保底，新实体生而不孤）。
+    幂等：exp.ea.absorb_done 哨兵。枢纽端点拒建涉及边（10-19 弹丸论破
+    伪造"涉及→用户"教训沿用）。不产 facts 层——那是深读的职责。
+    返回 {"absorbed": [实体...], "skipped": [原因...]}。"""
+    exp = kg.get_node(exp_id)
+    if exp is None:
+        return {"absorbed": [], "skipped": ["no exp node"]}
+    ea = exp.extra_attrs if isinstance(exp.extra_attrs, dict) else {}
+    if ea.get("absorb_done"):
+        return {"absorbed": [], "skipped": ["already done"]}
+    from graph_model import Edge
+    try:
+        from graph_schema import HUB_ENTITY_NAMES
+    except Exception:                             # noqa: BLE001
+        HUB_ENTITY_NAMES = set()
+    absorbed, seen_ids, skipped = [], set(), []
+    cache = {}
+    for title, snippet, url in (clues or [])[:4]:
+        try:
+            _rejects = []
+            _f, entities = extract_facts_rules(str(title or ""),
+                                               str(snippet or ""),
+                                               rejects=_rejects)
+        except Exception:                         # noqa: BLE001
+            continue
+        if not entities:
+            # 阶梯（与 consolidate 同思路）：规则只认《》，新闻标题落空
+            # →确定性启发式；仍空且注入深度档才升级 LLM 抽取
+            entities = title_entities_heuristic(str(title or ""))
+        if not entities and deep_extractor is not None:
+            try:
+                _df, entities = deep_extractor(str(title or ""),
+                                               str(snippet or ""))
+            except Exception:                     # noqa: BLE001
+                entities = []
+        for name in list(entities)[:3]:
+            if len(absorbed) >= max_items:
+                break
+            e = _upsert_entity(kg, engine, str(name)[:24], url, fuzzy_match,
+                               seen_ids, semantic_match=semantic_match,
+                               _sem_cache=cache)
+            if not e or e in absorbed:
+                continue
+            if str(e) in HUB_ENTITY_NAMES or e == exp_id:
+                skipped.append("枢纽/自环拒绝: %s" % e)
+                continue
+            absorbed.append(e)
+            if kg.get_edge(exp_id, e, "涉及") is None:
+                kg.add_edge(Edge(src=exp_id, dst=e, relation="涉及",
+                                 weight=0.45))
+    ea["absorb_done"] = True
+    exp.extra_attrs = ea
+    return {"absorbed": absorbed, "skipped": skipped}
+
+
+def rescue_orphan_births(kg, search_fn, name, limit=3, min_sim=0.45):
+    """孤儿概念救援（2026-11-11 治理：出生必须挂钩，孤概念=死知识）。
+
+    新建概念若本批无任何边 → 用 embedding 最近邻接 ≤limit 条弱"联想
+    （初生）"边（weight 0.22，明确标注是**未验证的拓扑猜测**，后续由
+    Hebbian 共激活强化或淡出——挂钩给初始生存线，真伪交给使用）。
+    search_fn(name)→[{"node_id","similarity"}]（生产=emb_mgr.search）。
+    返回建边数。"""
+    if search_fn is None or kg.get_node(name) is None:
+        return 0
+    try:
+        hits = search_fn(name) or []
+    except Exception:                             # noqa: BLE001
+        return 0
+    from graph_model import Edge
+    made = 0
+    for h in hits:
+        if made >= limit:
+            break
+        nid = str(h.get("node_id") or "")
+        sim = float(h.get("similarity") or 0)
+        if (not nid or nid == name or sim < min_sim
+                or kg.get_node(nid) is None):
+            continue
+        if kg.get_edge(name, nid, "联想（初生）") is not None:
+            continue
+        kg.add_edge(Edge(src=name, dst=nid, relation="联想（初生）",
+                         weight=0.22,
+                         extra_attrs={"sim": round(sim, 3),
+                                      "note": "初生最近邻，未验证"}))
+        made += 1
+    return made
+
+
+def bump_src_vote(kg, nid, source, step=0.05, cap=0.95):
+    """独立来源置信投票（2026-11-11 治理，从 app 漏斗抽出成可单测原语）：
+    只有**新来源**才给 +step（同源重复观察不叠——self_search 反复搜到
+    同一条新闻不该把单源说法刷成高可信）；来源账存 extra_attrs.srcs。
+    返回 True=本次构成独立证据（conf 已上调）。"""
+    n = kg.nodes.get(str(nid)) if hasattr(kg, "nodes") else kg.get_node(nid)
+    if n is None:
+        return False
+    try:
+        xa = n.extra_attrs if isinstance(n.extra_attrs, dict) else {}
+        srcs = set(str(x) for x in (xa.get("srcs") or []))
+        _src = str(source or "unknown")
+        first_gen = not srcs          # 旧节点无 srcs 账：首次观察按既有
+        # 语义（2026-10-30"跨情景证据"）记一次，随后建立来源账
+        if first_gen or _src not in srcs:
+            n.confidence = min(cap, float(n.confidence or 0.5) + step)
+            srcs.add(_src)
+            xa["srcs"] = sorted(srcs)
+            n.extra_attrs = xa
+            return True
+        return False
+    except Exception:                 # noqa: BLE001
+        try:
+            n.touch()
+        except Exception:             # noqa: BLE001
+            pass
+        return False
+
+
+# ── 标题启发式实体（2026-11-11 治理：规则抽取只认《》，晨报新闻标题
+#    全空手的实测补丁；确定性、零 LLM、可单测。深度档可经
+#    absorb_entity_clues(deep_extractor=...) 注入，与 browse 同款阶梯）──
+_TITLE_WORK_RE = None   # 《》由既有规则覆盖，此处只兜它漏的
+_LATIN_NAME_RE = None
+_CN_BRAND_RE = None
+
+
+def title_entities_heuristic(title):
+    """从新闻标题抽候选实体：
+    ①《作品名》；②拉丁专名片段（Claude Fable 5.2 / AOSP Source
+    Releases）；③中文品牌+事件前缀（"杀戮尖塔2 补丁…"→杀戮尖塔2）。
+    全部是**候选**——真伪与归并交给 fuzzy/语义 upsert 链判。"""
+    import re as _r
+    global _TITLE_WORK_RE, _LATIN_NAME_RE, _CN_BRAND_RE
+    if _TITLE_WORK_RE is None:
+        _TITLE_WORK_RE = _r.compile(r"[《「]([^》」]{2,20})[》」]")
+        _LATIN_NAME_RE = _r.compile(
+            r"\b([A-Z][A-Za-z0-9.\-]+(?: [A-Z0-9][A-Za-z0-9.\-]+){0,3})")
+        _CN_BRAND_RE = _r.compile(
+            r"([\u4e00-\u9fffA-Za-z0-9]{2,12}?"
+            r"(?:2|3|4|Ⅱ|Ⅲ)?)\s*(?:发布|公布|更新|补丁|上市|上线|宣布)")
+    t = str(title or "")
+    out, seen = [], set()
+    _stop = {"the", "and", "or", "of", "in", "on", "to", "is", "are",
+             "so", "new", "with", "for", "not", "but", "you", "its",
+             "late", "now", "will", "can", "has", "have", "was"}
+
+    def _push(x, latin=False):
+        x = str(x or "").strip(" ，。：:、-")
+        if latin and x:
+            # 拉丁段在第一个虚词处截断（"AOSP Source Releases Are So…"
+            # → "AOSP Source Releases"）；首词即虚词则整体丢弃
+            toks = x.split()
+            keep = []
+            for tk in toks:
+                if tk.lower() in _stop:
+                    break
+                keep.append(tk)
+            x = " ".join(keep)
+        if (2 <= len(x) <= 24 and x not in seen
+                and not x.isdigit()):
+            seen.add(x)
+            out.append(x)
+
+    for m in _TITLE_WORK_RE.findall(t):
+        _push(m)
+    for m in _LATIN_NAME_RE.findall(t):
+        _push(m, latin=True)
+    for m in _CN_BRAND_RE.findall(t):
+        _push(m)
+    return out[:3]
+
+
+# ── 客观事实沉淀（2026-11-12 任务A）：体验里的"X是Y/属于/指的是"陈述
+#    → 实体对齐 + 断言边 + 证据集。质量闸：主语必须对齐到**已有**语义
+#    节点（"唐杰回信"/"以上只"这类叙事短语天然不是节点→拒绝；"特斯拉"
+#    是节点→通过）——事实只锚定已有知识，新实体走 absorb/intake 先入册。
+_FACT_RE = None
+_X_STOP = {"这", "那", "它", "我", "以上", "原来", "其实", "就是", "该",
+           "此", "其中", "结果", "问题", "东西", "事情", "东西们"}
+_Y_HEAD_STOP = ("该", "这么", "那么", "这", "那", "唯一", "最", "其",
+                "此", "多么", "好", "不")
+
+
+def sediment_facts(kg, engine, exp_id, text, fuzzy_match=None,
+                   semantic_match=None, max_facts=3):
+    """从一条体验文本沉淀客观事实边。返回 {"facts": [(x, rel, y)...],
+    "skipped": [...]}。幂等：exp.ea.fact_done 哨兵；既有同类边只并证据
+    不重复建。断言边不挂枢纽端点（10-19 教训）。"""
+    global _FACT_RE
+    exp = kg.get_node(exp_id)
+    if exp is None:
+        return {"facts": [], "skipped": ["no exp node"]}
+    ea = exp.extra_attrs if isinstance(exp.extra_attrs, dict) else {}
+    if ea.get("fact_done"):
+        return {"facts": [], "skipped": ["already done"]}
+    if _FACT_RE is None:
+        _FACT_RE = re.compile(
+            r"([\u4e00-\u9fffA-Za-z0-9]{2,12})"
+            r"(是一种|指的是|属于|是)"
+            r"([\u4e00-\u9fffA-Za-z0-9]{2,16})")
+    try:
+        from graph_schema import HUB_ENTITY_NAMES
+    except Exception:                             # noqa: BLE001
+        HUB_ENTITY_NAMES = set()
+    from graph_model import Edge
+    out, skipped = [], []
+    for m in _FACT_RE.finditer(str(text or "")):
+        if len(out) >= max_facts:
+            break
+        x, verb, y = (str(g).strip() for g in m.groups())
+        rel = {"是一种": "类型", "指的是": "定义", "属于": "属于",
+               "是": "类型"}.get(verb, verb)
+        # 主语质量闸：指代/叙事短语拒绝；须对齐到已有语义节点
+        if (x in _X_STOP or x.endswith("的") or len(x) < 2
+                or x in HUB_ENTITY_NAMES):
+            skipped.append("主语停用: %s" % x)
+            continue
+        x_al = None
+        fm = fuzzy_match(x) if fuzzy_match else x
+        if fm and kg.get_node(fm) is not None:
+            x_al = fm
+        else:
+            try:
+                _sm = semantic_match(x) if semantic_match else None
+            except Exception:                     # noqa: BLE001
+                _sm = None
+            if _sm and kg.get_node(_sm) is not None:
+                x_al = _sm
+        if not x_al:
+            skipped.append("主语非已有知识: %s" % x)
+            continue
+        # 宾语质量闸：指代/程度头拒绝；经 upsert 链对齐或建低置信概念
+        if (y in _X_STOP or y.startswith(_Y_HEAD_STOP) or y.endswith("的")
+                or len(y) < 2 or y == x_al or y in HUB_ENTITY_NAMES):
+            skipped.append("宾语停用: %s" % y)
+            continue
+        y_al = _upsert_entity(kg, engine, y, "", fuzzy_match, set(),
+                              semantic_match=semantic_match)
+        if not y_al or y_al == x_al:
+            skipped.append("宾语无法对齐: %s" % y)
+            continue
+        ex = kg.get_edge(x_al, y_al, rel)
+        if ex is not None:
+            xa = ex.extra_attrs if isinstance(ex.extra_attrs, dict) else {}
+            ev = set(xa.get("evidence") or []) | {exp_id}
+            xa["evidence"] = sorted(ev)
+            ex.extra_attrs = xa
+        else:
+            kg.add_edge(Edge(src=x_al, dst=y_al, relation=rel, weight=0.5,
+                             extra_attrs={"evidence": [exp_id]}))
+        # 证据加权观点修订（2026-11-12）：新事实与既有同对象同关系判断
+        # 冲突时 → 佐证合并/版本演化/修订/保留冲突（belief_revision.py）
+        try:
+            from belief_revision import detect_and_revise as _dar
+            _dv = _dar(kg, x_al, rel, y_al, exp_id)
+            if _dv.get("verdict") in ("supersede", "versioned"):
+                _xn = kg.nodes.get(x_al)
+                if _xn is not None:
+                    _xa = _xn.extra_attrs if isinstance(
+                        _xn.extra_attrs, dict) else {}
+                    _xa["belief_revised_ts"] = time.time()
+                    _xn.extra_attrs = _xa
+        except Exception:                     # noqa: BLE001
+            pass                              # 修订评估失败不挡沉淀主路
+        out.append((x_al, rel, y_al))
+    # 哨兵只在**有产出**时盖（2026-11-13 修复）：零抽取（句式不含
+    # 是/属于/《》等可沉淀结构）不盖——否则抽取器升级后旧体验永远
+    # 无法重新处理（"特斯拉发布了…"零抽取盖哨兵 → 后续"是"句式被
+    # already done 拒绝的实锤）。重复处理的幂等由既有同类边的
+    # evidence 集合去重保证，不依赖哨兵。
+    if out:
+        ea["fact_done"] = True
+        exp.extra_attrs = ea
+    return {"facts": out, "skipped": skipped}
+
+
+def sediment_batch(kg, engine, fuzzy_match=None, semantic_match=None,
+                   limit=30):
+    """批量沉淀：扫无 fact_done 哨兵的 episodic 体验（有文本者），
+    逐条 sediment_facts。返回统计。夜间节奏（睡眠固化的断言面）。"""
+    todo = []
+    with kg._lock:
+        for nid, n in kg.nodes.items():
+            if str(n.graph_space or "") != "episodic":
+                continue
+            ea = n.extra_attrs if isinstance(n.extra_attrs, dict) else {}
+            if ea.get("fact_done") or not str(ea.get("text") or "").strip():
+                continue
+            todo.append(str(nid))
+            if len(todo) >= limit:
+                break
+    stats = {"done": 0, "facts": 0}
+    for nid in todo:
+        n = kg.get_node(nid)
+        t = str((n.extra_attrs or {}).get("text") or "")
+        r = sediment_facts(kg, engine, nid, t, fuzzy_match, semantic_match)
+        stats["done"] += 1
+        stats["facts"] += len(r["facts"])
+    return stats

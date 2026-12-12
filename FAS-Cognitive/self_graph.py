@@ -297,11 +297,21 @@ def inject_emotion(kg: KnowledgeGraph, event: str, emotion_type: str,
         evo_log.note_node_added(emotion_type, label="declarative-semantic", weight=0.3)
 
     # 事件 → 情绪（Architecture Refactor 0.1: causal_relation）
-    e1 = kg.get_edge(event_id, emotion_type, "引发")
+    e1 = (kg.get_edge(event_id, emotion_type, "导致")
+          or kg.get_edge(event_id, emotion_type, "引发"))
     if e1 is None:
         kg.add_edge(Edge(src=event_id, dst=emotion_type, relation="引发", weight=0.7,
                         relation_category="causal_relation"))
         evo_log.note_edge_added(event_id, emotion_type, "引发", weight=0.7)
+    else:
+        # P2-① 引发边 observe 通道（机器生命路线 2026-11-06）：同一
+        # 事件再次语义佐证同一情绪 → 证据累积（n_observations+来源），
+        # 权重不动（因果是陈述不是强度）。n_observations 即"情绪关联
+        # 强度"的真源，供 M2 排序/自我定义标记/反刍熔断消费。
+        try:
+            e1.observe(source="resonance")
+        except Exception:                                # noqa: BLE001
+            pass
 
     # 情绪 → Self（Architecture Refactor 0.1: emotional_relation）
     e2 = kg.get_edge(emotion_type, SELF_ID, REL_EMOTION)

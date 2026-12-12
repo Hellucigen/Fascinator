@@ -106,7 +106,11 @@ def _load_state():
     try:
         s = json.load(open(_state_path(), encoding="utf-8"))
         return s if isinstance(s, dict) else {}
-    except (OSError, ValueError):
+    except (OSError, ValueError) as _e:
+        # R4 治理：加载失败回落空态是既有语义（损坏文件不炸主路），
+        # 但必须留痕——否则首次 _save_state 会把旧状态悄悄覆盖掉。
+        logger.error("[Act] activities_state 加载失败（回落空态，首次"
+                     "保存将覆盖）: %r", _e)
         return {}
 
 
@@ -117,7 +121,11 @@ def _save_state(s):
             json.dump(s, f, ensure_ascii=False, indent=1)
         os.replace(tmp, _state_path())
     except OSError:
-        pass
+        # R4 治理（2026-11-19）：活动状态是唯一持久化写点——失败静默
+        # 会把 novelty_discount/ferm 账/launch_fails 悄悄归零（状态层
+        # A 类：写入失败必须可观测）。tmp+replace 原子语义保留。
+        logger.error("[Act] activities_state 写入失败（状态保持内存态）: "
+                     "%s", _state_path(), exc_info=True)
 
 
 # ══ 三个轻量活动。协议：available/appeal/beat 三函数，无对象层级 ══
@@ -242,11 +250,24 @@ def _browse_seed(ctx):
             return str(st["question"])[:60], "curiosity"
     except Exception:                             # noqa: BLE001
         pass
+    # 注意力前排也要守近访排除（2026-11-25 实锤）：此前只有第三层
+    # 浏览记忆候选查 recent_seeds，topk 里的“特斯拉”照样连拍，
+    # browse_beat 只能重复跳过标题、把折扣焊在 0.25。
+    try:
+        _recent_seeds = {
+            str(s) for s, t in _load_state().get("browse", {}).get(
+                "recent_seeds", [])
+            if time.time() - float(t) < 4 * 3600
+        }
+    except Exception:                             # noqa: BLE001
+        _recent_seeds = set()
     try:
         tk = ctx["engine"].get_topk(k=20)
         nodes = tk[0] if isinstance(tk, tuple) else tk.get("nodes", [])
         for n in nodes:
             nid = str(n.get("id") if isinstance(n, dict) else n)
+            if nid in _recent_seeds or nid in _PLATFORM_CONCEPTS:
+                continue
             if 2 <= len(nid) <= 16 and not nid.startswith(
                     ("Self", "CI_", "Task_", "Steam_", "搜索记录", "eye_",
                      "Charon观察", "用户近况")):
@@ -333,27 +354,95 @@ def _feed_http(url):
         return r.read(300000).decode("utf-8", "replace")
 
 
+def _api_deep_read(url):
+    """深读正文（2026-11-10 信息源扩建）：B站视频/HN 讨论优先走**官方
+    JSON API** 拿结构化正文——HTML 页常被反爬/动态渲染打成乱码防护清空
+    （"看了等于没看"的实装原因：read_page 对这两类源基本拿不到字）。
+    B站 view API 给简介+数据；HN Algolia item API 给文章文+评论区楼层
+    （评论是观点/争论的话题富矿）。其余页面走 read_page。
+    返回与 read_page 同形 {ok, text, source}。"""
+    try:
+        import re as _re
+        import json as _j
+        import html as _h
+        m = _re.search(r"(BV[0-9A-Za-z]{10})", url or "")
+        if m:
+            d = _j.loads(_feed_http(
+                "https://api.bilibili.com/x/web-interface/view?bvid="
+                + m.group(1)))
+            v = d.get("data") or {}
+            stat = v.get("stat") or {}
+            txt = " | ".join(filter(None, (
+                _re.sub(r"\s+", " ", str(v.get("desc") or ""))[:400],
+                "UP主%s，播放%s、点赞%s、评论%s条" % (
+                    (v.get("owner") or {}).get("name") or "?",
+                    stat.get("view"), stat.get("like"), stat.get("reply"))
+                if stat else "")))
+            if len(txt.strip()) > 8:
+                return {"ok": True, "text": txt, "source": url}
+        m2 = _re.search(r"(?:news\.y|ycombinator)\.com/item\?id=(\d+)",
+                        url or "")
+        if m2:
+            d = _j.loads(_feed_http(
+                "https://hn.algolia.com/api/v1/items/" + m2.group(1)))
+            floors = []
+            for c in (d.get("children") or [])[:6]:
+                t = str(c.get("text") or "")
+                if t:
+                    floors.append(_re.sub(
+                        r"\s+", " ", _h.unescape(_re.sub(r"<[^>]+>", " ", t)))
+                        [:220])
+                if sum(len(x) for x in floors) > 700:
+                    break
+            txt = "HN 评论区摘录：" + " ／ ".join(floors)
+            if len(txt) > 30:
+                return {"ok": True, "text": txt, "source": url}
+    except Exception as e:                        # noqa: BLE001
+        logger.debug("[Act] API 深读失败（退回抓页）: %r", e)
+    from living_loop import read_page, shared_activity_ledger
+    return read_page(url)
+
+
 def _forum_items(cfg):
     """论坛/社区热帖列表（公开只读接口）：B站热门（游戏区为主）、
     HN 社区、IT之家中文科技。返回 [{"title","url","src"}]。
     每源一次请求，失败静默跳过。贴吧/NGA/游民实测被反爬或风控
-    （403/-352），不接；Steam 官方接口本机网络不稳（丢包），不接——
-    游戏相关线索走 B站（她的游戏事件已在图谱里，游戏 PV/攻略自然命中）。"""
+    （403/-352），不接；Steam 官方新闻接口 2026-11-10 起重新接入
+    （此前"本机丢包"的判断按"失败静默跳过"的既有纪律重试——成了就是
+    游戏补丁/更新的第一手话题源，败了零成本）。"""
     items = []
-    for src, url in (("bili",
+    for src, url in (("solidot",
+                      "https://www.solidot.org/index.rss?limit=12"),
+                     ("gamedev",
+                      "https://www.gamedeveloper.com/rss.xml"),
+                     ("bili",
                       "https://api.bilibili.com/x/web-interface/popular"
                       "?ps=12&pn=1"),
                      ("bili",
                       "https://api.bilibili.com/x/web-interface/popular"
                       "?ps=12&pn=2"),      # 15:5x：多翻一页，别老盯首页
+                     ("steam",
+                      "https://api.steampowered.com/ISteamNews/"
+                      "GetNewsForApp/v2?appid=2868840&count=8"),
                      ("hn", "https://hn.algolia.com/api/v1/search"
                             "?tags=front_page&hitsPerPage=12"),
                      ("ithome", "https://www.ithome.com/rss/")):
         if src not in (cfg.get("activity_forum_feeds") or
-                       ["bili", "hn", "ithome"]):
+                       ["bili", "hn", "steam", "ithome", "solidot",
+                        "gamedev"]):
             continue
         try:
             body = _feed_http(url)
+            if src == "steam":
+                import json as _j2
+                d = _j2.loads(body)
+                for h in ((d.get("appnews") or {}).get("newsitems")
+                          or [])[:8]:
+                    t = str(h.get("title") or "").strip()
+                    if t:
+                        items.append({"title": t, "src": src,
+                                      "url": str(h.get("url") or "")})
+                continue
             if src in ("bili", "hn"):
                 import json as _j
                 d = _j.loads(body)
@@ -378,6 +467,17 @@ def _forum_items(cfg):
                              "url": h.get("url") or
                              "https://news.ycombinator.com/item?id="
                              + str(h.get("objectID"))})
+            elif src in ("solidot", "gamedev"):
+                import re as _re
+                for chunk in body.split("<item>")[1:13]:
+                    tm = _re.search(r"<title>(.{8,110}?)</title>", chunk)
+                    lm = _re.search(r"<link>(.{10,160}?)</link>", chunk)
+                    if tm:
+                        title = (_re.sub(r"<!\[CDATA\[|\]\]>", "",
+                                         tm.group(1)).strip())
+                        items.append({"title": title, "src": src,
+                                      "url": (lm.group(1).strip()
+                                              if lm else "")})
             else:
                 import re as _re
                 for chunk in body.split("<item>")[1:13]:
@@ -433,9 +533,10 @@ def _forum_seed(ctx):
                                "living_ledger.json")
             _al = _AL(_lp)
             feeds = set(ctx["config"].get("activity_forum_feeds")
-                        or ["bili", "hn", "ithome"])
+                        or ["bili", "hn", "steam", "ithome"])
             n_req = (("bili" in feeds) * 2 + ("hn" in feeds)
-                     + ("ithome" in feeds))
+                     + ("steam" in feeds) + ("ithome" in feeds)
+                     + ("solidot" in feeds) + ("gamedev" in feeds))
             # 夹到剩余额度内：一批 feed 拉取不得把预算顶穿上限
             # （18:10 实锤 101/100——检查过 >0 后整批计数导致越界）
             _left = _al.web_budget_left(int(ctx["config"].get(
@@ -586,11 +687,11 @@ def browse_beat(ctx, state):
         return {"done": False, "why": "no_seed"}
     # 预算纪律：逛逛与调研共享同一每日网络预算（状态驱动≠无限消耗）
     try:
-        from living_loop import ActivityLedger
+        from living_loop import ActivityLedger, shared_activity_ledger
         _lp = os.path.join(os.environ.get("FAS_LIVING_DATA_DIR") or
                            os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                         "data"), "living_ledger.json")
-        if ActivityLedger(_lp).web_budget_left(int(ctx["config"].get(
+        if shared_activity_ledger(_lp).web_budget_left(int(ctx["config"].get(
                 "living_loop_daily_web_budget", 40))) <= 0:
             return {"done": False, "why": "web_budget_exhausted"}
     except Exception:                             # noqa: BLE001
@@ -616,14 +717,19 @@ def browse_beat(ctx, state):
         # 种子记档（2026-10-25）：近访排除的真凭据。低价值阅读（"没细读"）
         # 不长概念边，图上排除会漏——她消费过的种子直接记在 state 里，
         # 4 小时内不再当选（_browse_seed 侧读取）。
+        # 2026-11-23 修（覆盖 bug）：必须改 beat 传入的 state 本身。旧版
+        # 这里 _load_state() 另起副本写盘，随后 beat 收尾（:3154）用开头
+        # 那份旧 state 整体覆盖 → recent_seeds 永远落不了盘，4h 排除失效
+        # → 同一个种子（特斯拉）每拍当选。收尾保存的就是这份 state，故
+        # 内部 _save_state(state) 与收尾写的是同一对象，不再互相冲掉。
         try:
             with _STATE_LOCK:
-                st = _load_state()
-                rs = st.setdefault("browse", {}).setdefault("recent_seeds", [])
+                rs = state.setdefault("browse", {}).setdefault(
+                    "recent_seeds", [])
                 rs.append([seed, time.time()])
-                st["browse"]["recent_seeds"] = [
+                state["browse"]["recent_seeds"] = [
                     [s, t] for s, t in rs if time.time() - t < 4 * 3600][-8:]
-                _save_state(st)
+                _save_state(state)
         except Exception:
             pass
     except Exception as e:                        # noqa: BLE001
@@ -651,9 +757,11 @@ def browse_beat(ctx, state):
                 if str((n.extra_attrs or {}).get("kind") or "")
                    .startswith("activity_browse"))
         if _dup:
+            # 2026-11-23 修（覆盖 bug）：同改动 1——用 beat 传入的 state，
+            # 不再另起副本。否则 recent_titles/折扣/last_ts 写完即被收尾
+            # 的旧 state 冲掉，折扣永远停在 1.0、欲望不降、每拍重来。
             with _STATE_LOCK:
-                _stt = _load_state()
-                br = _stt.setdefault("browse", {})
+                br = state.setdefault("browse", {})
                 br["last_ts"] = time.time()
                 # 标题级真实留痕（P5.13 2026-11-02）：去重命中=她这一趟**确实
                 # 又看到了这个标题**（只是没重读页面）。此前这一格只降权不留
@@ -667,19 +775,43 @@ def browse_beat(ctx, state):
                 br["novelty_discount"] = max(0.25, float(
                     br.get("novelty_discount") or 1.0) * 0.5)  # 逛到旧货=扫兴
                 br["novelty_discount_ts"] = time.time()
-                _save_state(_stt)
+                _save_state(state)
             logger.info("[Act] browse 去重：标题近窗已记过，跳过重复入图: %s",
                         _t_key[:30])
+            # 2026-11-11 回调（特斯拉复读实锤）：这里曾为堵"编造叙事空位"
+            # （11-09 15:55 案）改成去重也写体验留痕——但每次命中都造一个
+            # 新 episodic 节点，duplicate_recent 的材料级判据永远看到
+            # "新原料"→ "刚又刷到特斯拉，瞟了一眼"每趟都能合法成话，
+            # 复读被机制性放行。防编造的目标**首次浏览的完整留痕已经
+            # 达成**（账本有料可引）；重复命中不需要再刷存在感：
+            # 没新发现=安静，这是设计本分。折扣照打、调试日志照留。
             return {"done": True, "activity": "browse", "what": _t_key,
                     "deduped": True, "next": "continue"}
     page = read_page(str(best.get("url", ""))) if best.get("url") else {}
+    # 2026-11-26 修（"点进去了却答不出里面有什么"）：搜索分支过去只记
+    # "读了一页/没细读"这个布尔，正文没落进经历——事实段只有标题，回答侧
+    # 为避免瞎编只能说"没看"。与论坛分支对齐：抓到正文就留摘要；抓不到
+    # 就如实写"页面打开了但没留下正文摘要/页面没打开"，不再用"读了一页"
+    # 暗示掌握了内容。
+    digest = ""
+    if page.get("ok"):
+        digest = _readable_digest(page.get("text"))
+        # 2026-12-10：真读到人话正文即 medium（与论坛分支对齐），让这条
+        # 经历能建用户边、进社交显著性池；只有标题/没抓到正文仍 low。
+        # 不改任何闸——value 是材料显著度，不是表达许可。
     with _STATE_LOCK:
         state.setdefault("browse", {})["last_ts"] = time.time()
-    seen = str(best.get("title", ""))[:80]
-    _note_experience(ctx,
-                     f"随意逛了逛（{origin}）：看到「{seen}」"
-                     + ("，读了一页。" if page.get("ok") else "，没细读。"),
-                     "activity_browse")
+    seen = _cut_title(str(best.get("title", "")), 52)
+    if digest:
+        exp = (f"随意逛了逛（{origin}）：看到「{seen}」"
+               f"——页面打开了，扫到一段：{digest}。")
+    elif page.get("ok"):
+        exp = (f"随意逛了逛（{origin}）：看到「{seen}」"
+               "——页面打开了，但没留下正文摘要。")
+    else:
+        exp = (f"随意逛了逛（{origin}）：看到「{seen}」，页面没打开。")
+    _note_experience(ctx, exp, "activity_browse",
+                     value=("medium" if digest else "low"), text_limit=260)
     if page.get("ok") and origin == "curiosity":
         # 好奇的问题被"看过一眼"即标记满足尝试（curiosity 自有解决链，
         # 这里只喂体验，不接管其状态机）
@@ -731,6 +863,58 @@ def _browse_deep_adapter(nlp, t, sn, log=None):
     return fs, es
 
 
+def _readable_digest(raw, limit=160):
+    """从抓到的页面正文里挑能说出口的人话句，不把源码/模板当摘要。
+
+    2026-12-10 实锤：browse 抓到 Poki 页的
+    `// Capture landing parameters before SPA navigation ...`（JS 注释），
+    raw[:110] 把它当成"扫到一段"写进经历，模型拿到这种碎片只能 NO_SPEAK。
+    这里按句读切分，过滤代码/URL/站点模板句，只留中文人话；
+    一句都不合格就返回空，调用方照旧如实写"没留下正文摘要"。
+    """
+    import re as _re
+    s = " ".join(str(raw or "").split())
+    if len(s) < 20:
+        return ""
+    if s.startswith(('{"', "<!DOCTYPE", "<html")):
+        return ""
+    _boiler = (
+        "为用户提供", "致力于成为", "网站本着", "品质源于责任",
+        "全天候热点新闻", "全媒体形式", "阅读更多", "发表评论",
+        "版权所有", "京ICP", "免责声明", "隐私政策",
+    )
+    _code = (
+        "//", "/*", "*/", "function", "=>", "var ", "let ", "const ",
+        "window.", "document.", "console.", "addEventListener",
+        "<div", "<script", "</", "http", "www.", ".js",
+    )
+
+    def _is_human(seg):
+        if not (8 <= len(seg) <= 400):
+            return False
+        low = seg.lower()
+        if any(k in low for k in _code):
+            return False
+        if any(k in seg for k in _boiler):
+            return False
+        zh = len(_re.findall(r"[\u4e00-\u9fff]", seg))
+        return zh / max(1, len(seg)) >= 0.45
+
+    parts = _re.split(r"(?<=[。！？!?；;\n])", s)
+    good = [p.strip() for p in parts if _is_human(p.strip())]
+    if not good:
+        return ""
+    out, n = [], 0
+    for p in good[:2]:
+        if n + len(p) > limit and out:
+            break
+        out.append(p)
+        n += len(p)
+        if n >= limit:
+            break
+    return " ".join(out)[:limit]
+
+
 def _cut_title(s, n=52):
     """标题截断不在半截词上收尾（00:36 实锤："Google's pro" 让她的分享
     成了对方无从对上的乱码）。中文按位截无碍；ASCII 词被切时回退到空格。"""
@@ -752,14 +936,15 @@ def _forum_browse_run(ctx, state, title, url, concept, kind):
     字段**）——若命中的是搁置研究，这条体验即刻成为该研究的"环境新证据"，
     下一拍证据通道自然把它捡回来（论坛→新信息→复活研究 的闭环零额外代码）。"""
     def _feed_desire():
+        # 2026-11-23 修（覆盖 bug）：用外层 beat 传入的 state，不再另起
+        # 副本——否则回血被收尾的旧 state 冲掉，真逛到新东西也回不了血。
         with _STATE_LOCK:
-            stt = _load_state()
-            br = stt.setdefault("browse", {})
+            br = state.setdefault("browse", {})
             br["novelty_discount"] = min(1.0, float(
                 br.get("novelty_discount") or 1.0) + 0.35)
             br["last_ts"] = time.time()   # 保留：MIN_GAP 防同拍重复触发
-            _save_state(stt)
-    from living_loop import read_page, ActivityLedger as _AL
+            _save_state(state)
+    from living_loop import read_page, shared_activity_ledger, ActivityLedger as _AL
     try:
         _lp = os.path.join(os.environ.get("FAS_LIVING_DATA_DIR") or
                            os.path.join(os.path.dirname(
@@ -776,8 +961,8 @@ def _forum_browse_run(ctx, state, title, url, concept, kind):
     page = {}
     if url:
         try:
-            page = read_page(url)
-        except Exception:                         # noqa: BLE001
+            page = _api_deep_read(url)   # 2026-11-10 深读：B站/HN 走官方 API
+        except Exception:                 # noqa: BLE001
             page = {}
     if page.get("ok"):
         _feed_desire()
@@ -790,11 +975,10 @@ def _forum_browse_run(ctx, state, title, url, concept, kind):
                     "ithome" if "ithome" in (url or "") else "")
         if _src_key:
             with _STATE_LOCK:
-                _stt = _load_state()
-                _sd = dict(_stt.get("browse", {}).get("src_discount") or {})
+                _sd = dict(state.get("browse", {}).get("src_discount") or {})
                 _sd[_src_key] = min(1.0, float(_sd.get(_src_key, 1.0)) + 0.15)
-                _stt.setdefault("browse", {})["src_discount"] = _sd
-                _save_state(_stt)
+                state.setdefault("browse", {})["src_discount"] = _sd
+                _save_state(state)
     except Exception:                # noqa: BLE001
         pass
     # 同一标题近期已记过 ⇒ 不再重复（去重只管研究 harvest 的教训延伸）
@@ -807,23 +991,22 @@ def _forum_browse_run(ctx, state, title, url, concept, kind):
                .startswith("activity_browse"))
     if dup:
         with _STATE_LOCK:
-            _st = _load_state()
-            br = _st.setdefault("browse", {})
+            br = state.setdefault("browse", {})
             br["last_ts"] = time.time()
             br["novelty_discount"] = max(0.25, float(
                 br.get("novelty_discount") or 1.0) * 0.5)  # 逛到旧货=扫兴
             br["novelty_discount_ts"] = time.time()
-            _save_state(_st)
+            _save_state(state)
         return {"done": True, "activity": "browse", "what": _t_key,
                 "deduped": True, "next": "continue"}
     _src_name = ("B站" if "bilibili" in (url or "") else
                  "HN" if ("news.y" in (url or "") or not url) else
-                 "IT之家" if "ithome" in (url or "") else "社区")
+                 "IT之家" if "ithome" in (url or "") else
+                 "Solidot" if "solidot" in (url or "") else
+                 "GameDev" if "gamedeveloper" in (url or "") else "社区")
     digest = ""
     if page.get("ok"):
-        raw = " ".join(str(page.get("text") or "").split())
-        junk = raw.startswith(('{"', "<!DOCTYPE", "<html")) or len(raw) < 20
-        digest = raw[:110] if not junk else ""
+        digest = _readable_digest(page.get("text"))
     if kind == "novel":
         _exp_id = _note_experience(
             ctx,
@@ -843,7 +1026,11 @@ def _forum_browse_run(ctx, state, title, url, concept, kind):
             + (f"（让我想起{concept}——上面说：{digest}）" if digest else
                ("（让我想起{}——读了一段）。".format(concept)
                 if page.get("ok") else "（页面没打开）")),
-            "activity_browse", value="low", concept=concept)
+            # 深读正文升格（2026-11-12 发酵器供给侧）：抓到正文的经历
+            # value=medium——进发酵资格（digestion.beat 只吃 high/medium
+            # 与长文 low）；只扫到标题的仍 low（不冒充已消化）。
+            "activity_browse",
+            value=("medium" if digest else "low"), concept=concept)
     # 结构化整合（任务书 2026-10-14）：抓到正文的经历 ⇒ 实体对齐+事实边+
     # 证据链进统一图谱（规则级抽取，零 LLM 零新增网络；仅标题的经历
     # 如实停在"看过"层，不产出正文事实）。
@@ -869,6 +1056,24 @@ def _forum_browse_run(ctx, state, title, url, concept, kind):
                     # 落盘在整合前会滞后一拍，崩溃即丢）
     except Exception as e:                        # noqa: BLE001
         logger.debug("[Act] 浏览结构化失败（忽略）: %r", e)
+    # 知识生长（2026-11-21 M0 审计修复）：consolidate 规则只认
+    # 上线/停运/公布/续作——任职/辞职/收购/发布/合作全部漏过，实体只建
+    # 不连。grow 跑确定性模式（LLM 档由 consolidate 的 deep 通道承担，
+    # 此处不重复调 LLM），claim=source_claim。幂等：证据合并。
+    try:
+        if _exp_id and digest:
+            import knowledge_grow as _KG
+            _KG.grow_from_text(
+                ctx["kg"], ctx.get("engine"), _exp_id,
+                str(title or "") + " " + str(digest or ""),
+                urls=[str(url or "")],
+                claim=_KG.CLAIM_SOURCE,
+                fuzzy_match=ctx.get("fuzzy_match"),
+                semantic_match=ctx.get("semantic_match"),
+                llm=None,
+                emb_fn=ctx.get("emb_fn"))
+    except Exception as e:                        # noqa: BLE001
+        logger.debug("[Act] 浏览知识生长失败（忽略）: %r", e)
     return {"done": True, "activity": "browse", "what": title[:60],
             "forum_hit": f"{concept}:{kind}", "memory_stage": _stage,
             "next": "continue"}
@@ -914,8 +1119,8 @@ def _consume_evidence(ctx, out, cands):
             return
         td = os.environ.get("FAS_LIVING_DATA_DIR") or os.path.join(
             os.path.dirname(os.path.abspath(__file__)), "data")
-        from living_loop import ActivityLedger
-        led = ActivityLedger(os.path.join(td, "living_ledger.json"))
+        from living_loop import ActivityLedger, shared_activity_ledger
+        led = shared_activity_ledger(os.path.join(td, "living_ledger.json"))
         a = led.activities.get(out["opened"])
         if not a:
             return
@@ -947,10 +1152,10 @@ def _ledger_activity_state(ctx):
     """账本速览：(有未竟 active/waiting, 当前 active 主题概念, 全部账本行)。"""
     try:
         kg = ctx["kg"]
-        from living_loop import ActivityLedger
+        from living_loop import ActivityLedger, shared_activity_ledger
         td = os.environ.get("FAS_LIVING_DATA_DIR") or os.path.join(
             os.path.dirname(os.path.abspath(__file__)), "data")
-        led = ActivityLedger(os.path.join(td, "living_ledger.json"))
+        led = shared_activity_ledger(os.path.join(td, "living_ledger.json"))
         acts = list(led.activities.values())
         live = [a for a in acts if a.get("state") in ("active", "waiting")]
         cur = ""
@@ -1295,7 +1500,18 @@ def _emerge_hypotheses(ctx, max_new=1):
         # 再假设，表达就给自己不断喂证据（Minecraft×SocialDrive 案例）。
         # （2026-10-19）过滤器提为模块级 _semantic_anchor_ok，与
         # _graph_strength 复燃证据回路共用同一份语义。
-        _anchor_ok = lambda c: _semantic_anchor_ok(kg, c)
+        # P5.27-P1（假设锚点修正）：假设重组的锚点**额外**排除一次性
+        # 痕迹节点（话语_/回答记录_/搜索记录_/文件操作记录_/
+        # user_expression_event）——它们每条用户话语一个、天然低度数，
+        # 恰好同时被两个概念连过 → 结构成立、内容空洞的伪锚
+        # （"用户与害怕都关联话语_…，是否有直接关系？"生产实锤 ×4）。
+        # 注意 _semantic_anchor_ok 本身**有意**放行用户话语（_graph_strength
+        # 复燃回路当"环境新信息"主来源）——本排除只作用于假设锚点选择，
+        # 不改共享谓词语义、不删节点、不影响话语的其他用途。
+        _anchor_ok = lambda c: (
+            _semantic_anchor_ok(kg, c)
+            and not str(c).startswith(("话语_", "回答记录_", "搜索记录_",
+                                       "文件操作记录_", "user_expression_event")))
 
         # ── P5.14b M1：情绪共鸣参与联想选择（任务书 §4-§5）──────
         # 锚点打分：语义锚点基线 0.30；锚点是情绪节点**且此刻正被
@@ -1372,6 +1588,7 @@ def _emerge_hypotheses(ctx, max_new=1):
                     extra_attrs={"type": "hypothesis", "pair": [a, b],
                                  "anchor": anchor, "question": hid,
                                  "anchor_kind": _akeep,
+                                 "epistemic": "possible",
                                  "confidence": 0.3,
                                  "source": ("emotion_resonance"
                                             if _akeep == "emotion_resonance"
@@ -1411,10 +1628,10 @@ def _internalize_found(ctx, out):
                      == "found"]
         if not found_ids:
             return
-        from living_loop import ActivityLedger
+        from living_loop import ActivityLedger, shared_activity_ledger
         td = os.environ.get("FAS_LIVING_DATA_DIR") or os.path.join(
             os.path.dirname(os.path.abspath(__file__)), "data")
-        led = ActivityLedger(os.path.join(td, "living_ledger.json"))
+        led = shared_activity_ledger(os.path.join(td, "living_ledger.json"))
         for aid in found_ids:
             a = led.activities.get(aid) or {}
             if a.get("knowledge_ingested"):
@@ -1510,10 +1727,10 @@ def _harvest_research(ctx, out):
     首拍只登记现状不发言（历史 done/paused 不是新发现——防每拍复读）。"""
     try:
         kg = ctx["kg"]
-        from living_loop import ActivityLedger
+        from living_loop import ActivityLedger, shared_activity_ledger
         td = os.environ.get("FAS_LIVING_DATA_DIR") or os.path.join(
             os.path.dirname(os.path.abspath(__file__)), "data")
-        led = ActivityLedger(os.path.join(td, "living_ledger.json"))
+        led = shared_activity_ledger(os.path.join(td, "living_ledger.json"))
         if not _HARVEST_INIT[0]:
             for a in led.activities.values():
                 _HARVEST_SEEN[a["id"]] = a.get("state")
@@ -1545,7 +1762,7 @@ def _harvest_research(ctx, out):
             if stt == "done" and prev != "done" and a.get("findings"):
                 ev = (a["findings"][0].get("evidence") or [{}])[0]
                 _pg = (a["findings"][0].get("page_read") or {})
-                digest = " ".join(str(_pg.get("text") or "").split())[:100]
+                digest = _readable_digest(_pg.get("text"), limit=100)
                 if _already("research_found", topic):
                     known[aid] = stt
                     continue
@@ -1580,7 +1797,8 @@ def _harvest_research(ctx, out):
 
 # ── 写回与偏好（唯一经验通道：图谱情景节点 + 既有偏好边）────────────
 
-def _note_experience(ctx, text, kind, value="low", concept=""):
+def _note_experience(ctx, text, kind, value="low", concept="",
+                     source_refs=(), text_limit=180):
     """活动体验 → 图谱情景节点。价值三档（2026-10-13 主动互动修复）：
 
       high   真发现/解决的困惑：强显著 + 用户[关注]边 → 进入社交显著性池，
@@ -1593,6 +1811,12 @@ def _note_experience(ctx, text, kind, value="low", concept=""):
 
     边方向纪律（2026-10-10 根因）：user_relevance 读 用户-[关注]->basis
     出边，必须同向建边，否则社交信号恒 0（Activity 节点此前全哑的根因）。
+
+    2026-11-10 经验→表达链路修复新增可选参数（既有调用方零变化）：
+      source_refs: 可验证引用（URL 等）存进节点 attrs.urls——表达审计
+                   的 E 条目由此带出处（此前 URL 只落 md 文件，图里无锚）。
+      text_limit:  体验文本存储上限（默认 180 维持旧行为）——digest 正文
+                   摘要此前被砍到 180，表达引用只剩标题级。
     """
     try:
         import re as _re
@@ -1607,21 +1831,62 @@ def _note_experience(ctx, text, kind, value="low", concept=""):
         nid = f"Activity_{kind}_{_subj}_{int(time.time() * 1000)}"
         act = {"high": 2.0, "medium": 1.3, "low": 0.5}[value]
         with kg._lock:
+            _ea = {"type": "activity_experience",
+                   "kind": kind, "text": str(text or "")[:text_limit],
+                   "concept": str(concept or "")[:24],
+                   "value": value,
+                   "source": "activities",
+                   "trust": "observed"}
+            _refs = [str(u)[:200] for u in (source_refs or ()) if u][:3]
+            if _refs:
+                _ea["urls"] = _refs
             kg.add_node(Node(id=nid, weight=0.5,
                              label="declarative-episodic",
                              graph_space="episodic",
-                             extra_attrs={"type": "activity_experience",
-                                          "kind": kind, "text": text[:180],
-                                          "concept": str(concept or "")[:24],
-                                          "value": value,
-                                          "source": "activities",
-                                          "trust": "observed"}))
+                             extra_attrs=_ea))
             nd = kg.nodes.get(nid)
             if nd is not None:
                 nd.activation = act
+            # 设计对齐 2026-11-27：情景记忆不能只是一段 text。把可复用的
+            # 属性拆成陈述性节点并连边——时间由 time_chain.anchor_episode
+            # 负责，这里补「活动类型」和「标题」；concept 边见下方。
+            def _attr_edge(attr_id, attr_text, attr_type, rel):
+                _an = kg.get_node(attr_id)
+                if _an is None:
+                    kg.add_node(Node(
+                        id=attr_id, weight=0.4,
+                        label="declarative-semantic",
+                        graph_space="semantic",
+                        extra_attrs={"type": attr_type,
+                                     "text": str(attr_text)[:80],
+                                     "source": "activity_experience"}))
+                if kg.get_edge(nid, attr_id, rel) is None:
+                    kg.add_edge(Edge(
+                        src=nid, dst=attr_id, relation=rel, weight=0.5,
+                        relation_category="episodic_relation"))
+
+            _attr_edge(f"活动类型:{kind}", kind, "activity_kind", "具有")
+            _mt = _re.search("「(.{3,40}?)」", str(text or ""))
+            if _mt:
+                _title = _mt.group(1)[:32]
+                if _title:
+                    _attr_edge(f"标题:{_title}", _title, "title", "关于")
             if value in ("high", "medium") and kg.get_node("用户"):
                 kg.add_edge(Edge(src="用户", dst=nid, relation="相关",
                                  weight=0.9 if value == "high" else 0.5))
+            # concept 语义边（2026-11-11 经验→表达修复）：此前 concept 只
+            # 存 attrs 不建边——体验节点激活几拍即熄，且扩散从概念出发
+            # **永远到达不了它**（一次性素材的根因）。双向建边保证两个
+            # 方向的扩散都可达；concept 节点不存在则不造（不虚构兴趣）。
+            if concept:
+                _cn = kg.get_node(str(concept))
+                if _cn is not None and str(_cn.id) not in ("用户", "Self"):
+                    _cw = 0.7 if value == "high" else 0.5
+                    kg.add_edge(Edge(src=str(_cn.id), dst=nid,
+                                     relation="发生", weight=_cw))
+                    kg.add_edge(Edge(src=nid, dst=str(_cn.id),
+                                     relation="基于", weight=_cw))
+                    _cn.touch()
             if value == "high" and kg.get_node("用户关系"):
                 kg.add_edge(Edge(src=nid, dst="用户关系", relation="涉及",
                                  weight=0.6))
@@ -1673,10 +1938,10 @@ def _web_budget_left(ctx) -> int:
     15:43 实锤：预算耗尽后 beat 仍每拍'想做 browse'，且 forum 选题在
     预算检查前拉 feed 把账吹穿（44/40）。想做=能干，两者必须同步。"""
     try:
-        from living_loop import ActivityLedger
+        from living_loop import ActivityLedger, shared_activity_ledger
         td = os.environ.get("FAS_LIVING_DATA_DIR") or os.path.join(
             os.path.dirname(os.path.abspath(__file__)), "data")
-        return ActivityLedger(os.path.join(
+        return shared_activity_ledger(os.path.join(
             td, "living_ledger.json")).web_budget_left(
             int(ctx["config"].get("living_loop_daily_web_budget", 40)))
     except Exception:                             # noqa: BLE001
@@ -1842,7 +2107,7 @@ def _sts2_brain(ctx):
 
 
 def _sts2_exp_path():
-    global _STS2_EXP_PATH
+    # 不需要 global：这里只读 _STS2_EXP_PATH，从不给它赋值。
     if _STS2_EXP_PATH:
         return _STS2_EXP_PATH
     return os.path.join(os.path.dirname(os.path.abspath(__file__)),
@@ -1898,15 +2163,27 @@ def _sts2_launch_gap(pa: dict, st: dict) -> float:
 
 
 def _sts2_appeal(ctx, state):
-    """偏好边（杀戮尖塔/游戏类）∪ 概念兴趣水位 → ×新鲜度×当日饱腹。
-    无偏好边=没玩过，给音乐同款试探底（0.30）让"经历生成偏好"有入口。"""
+    """想玩的念头强度 = 兴趣水位（主引擎）× 新鲜度 × 当日餍足 + 外源请求。
+
+    2026-11-24 因果修正（用户："越玩越无聊，玩得多不代表越喜欢"）：
+    旧版拿 Self-喜欢-杀戮尖塔 的偏好边当欲望主引擎，而这条边被每局胜利
+    的 RPE 只涨不跌顶到 1.136——"玩"本身被当成"更喜欢"的证据，成瘾回路。
+    真正的餍足（兴趣水位，玩一次消耗一次）反而被高偏好边盖过、形同虚设。
+
+    新模型：
+      · 念头水位（sated 每局消耗、无回涨）才是想玩的主引擎——玩得越多越凉；
+      · 偏好边只作封顶弱锚（≤0.12），表达"不讨厌"，且不再随玩增长；
+      · 当日已玩局数边际递减（玩得越多越不想玩，隔天归零回血）；
+      · 用户当面请求（want，2h 半衰）独立通道，不被餍足压住（外源授权）。
+    """
     base = 0.0
     try:
         from self_graph import get_preferences
         for p in get_preferences(ctx["kg"]):
             tg = str(p.get("target", ""))
             if any(k in tg for k in ("尖塔", "sts2", "STS2", "游戏")):
-                base = max(base, float(p.get("weight", 0)))
+                # 偏好边从"主引擎"降为"封顶弱锚"：玩得多≠更喜欢
+                base = max(base, min(0.12, float(p.get("weight", 0))))
     except Exception:                             # noqa: BLE001
         return 0.0
     acted = 0
@@ -1927,9 +2204,18 @@ def _sts2_appeal(ctx, state):
         if acted == 0 and int(state.get("sts2", {}).get("plays_today", 0)
                               or 0) == 0:
             base = max(base, 0.30)
-        base = base + 0.4 * lvl
+        # 念头水位成为主引擎（权重 0.4→0.8）：玩一次 sated 消耗一次，
+        # 越玩越凉。偏好边已经不再随玩增长，水位终于能真正压住欲望。
+        base = base + 0.8 * lvl
     except Exception:                             # noqa: BLE001
         base = max(base, 0.30)
+    # 当日餍足（2026-11-24）：玩得越多越不想玩，边际递减；隔天归零回血。
+    # 只压自发通道（下面 base*0.55*fresh），不碰 want——用户当面喊玩仍有效。
+    _s2 = state.get("sts2", {}) or {}
+    _day = time.strftime("%Y%m%d")
+    _plays = (int(_s2.get("plays_today", 0) or 0)
+              if str(_s2.get("day", "")) == _day else 0)
+    satiety = 1.0 / (1.0 + 0.28 * _plays) if _plays else 1.0
     last = float(state.get("sts2", {}).get("last_ts", 0) or 0)
     fresh = min(1.0, (time.time() - last) / 3600.0 / 3.0)   # 刚打完的短时冷却
     # ④ 用户显式请求的新鲜度（2026-10-16）：满水位起、2h 半衰连续衰减——
@@ -1943,17 +2229,17 @@ def _sts2_appeal(ctx, state):
         base = max(base, want) + (0.25 if want > 0.5 else 0.0)
     except Exception:                             # noqa: BLE001
         pass
-    _a = base * 0.55 * fresh
+    # 自发欲望过三道衰减：×0.55 ×冷却 ×当日餍足（越玩越不想玩）。
+    _a = base * 0.55 * fresh * satiety
     # 当面请求以未打折的满值直接参与竞争（2026-10-17）：自发欲望要过
-    # "×0.55×冷却"的衰减链，但用户直接说"继续打"是被明确指派，不该被
-    # 刚打完一局的冷却清零而放弃半局——否则出现"答应了却没接上"。
-    # want 本身 2h 半衰，几拍不理会自然退回常态（不失控）。
+    # 衰减链，但用户直接说"继续打"是被明确指派，不该被冷却/餍足压掉——
+    # 否则出现"答应了却没接上"。want 本身 2h 半衰，几拍不理自然退回。
     _a = max(_a, want)
     if _a > THRESHOLD and time.time() - _STS2_LOG_TS[0] > 45.0:
         _STS2_LOG_TS[0] = time.time()
-        logger.info("[Act] sts2 欲望读数：base=%.2f（念头水位+请求新鲜度）"
-                    " appeal=%.2f（fresh=%.2f 已兑现%d次）",
-                    base, _a, fresh, acted)
+        logger.info("[Act] sts2 欲望读数：base=%.2f（念头水位+请求）"
+                    " appeal=%.2f（fresh=%.2f 饱腹=%.2f 今日%d局 已兑现%d次）",
+                    base, _a, fresh, satiety, _plays, acted)
     return _a
 
 
@@ -2029,6 +2315,26 @@ def _sts2_settle(ctx, state, res, rpe_valence=None):
         out["skipped"] = "duplicate_settlement"      # 同一结果不重复计数
         return out
     floor = float(res.get("floor") or 0)
+    # 对局遥测流水（2026-11-11 "第12层"案修复的硬账本）：每局真实结算
+    # （过幂等闸后）append 一行——floor/result/原因/时刻/归属。此前
+    # live_experience 只有 Hebbian 边没有对局流水，"打到第几层"无处可
+    # 查，她的游玩自述没有可验证的硬事实底座。零成本（一局一行），
+    # 失败不拦结算主链。
+    try:
+        import json as _jpl
+        _plp = os.path.join(os.environ.get("FAS_LIVING_DATA_DIR") or
+                            os.path.join(os.path.dirname(os.path.abspath(
+                                __file__)), "data"), "sts2_plays.jsonl")
+        with open(_plp, "a", encoding="utf-8") as _plf:
+            _plf.write(_jpl.dumps({
+                "ts": time.time(), "run_id": str(res.get("run_id") or ""),
+                "floor": floor, "result": result,
+                "quit_reason": str(res.get("reason") or ""),
+                "self_opened": bool(st.get("self_opened_ts")),
+                "steps": int(res.get("steps") or 0)},
+                ensure_ascii=False) + "\n")
+    except Exception:                             # noqa: BLE001
+        logger.debug("[Act] sts2 对局流水写入失败", exc_info=True)
     progress = max(0.0, min(1.0, floor / 50.0))
     if result == "victory":
         valence, outcome = 1.0, "goal_success"
@@ -2046,13 +2352,11 @@ def _sts2_settle(ctx, state, res, rpe_valence=None):
             rpe = (r.get("surprises") or {}).get("play_sts2@杀戮尖塔")
         except Exception:                           # noqa: BLE001
             logger.debug("[Act.sts2] reward 结算跳过", exc_info=True)
-    if rpe is not None:
-        try:
-            import math
-            _tune_preference(ctx, "杀戮尖塔",
-                             round(0.02 * math.tanh(rpe * 1.5), 4))
-        except Exception:                           # noqa: BLE001
-            pass
+    # 2026-11-24 因果修正：移除"赢了就给 Self-喜欢-杀戮尖塔 加分"。
+    # 旧逻辑每局胜利 RPE +0.02，只涨不跌，把偏好边顶到 1.136——把"玩"
+    # 当成"更喜欢"的证据，越玩越上头。偏好表达长期身份，不该被游玩次数
+    # 冲刷；想玩强度已完全交给念头水位（每局 sated 消耗）+当日餍足。
+    # rpe 仍写入下面的时间轴事件，供回忆这局爽不爽，但不再改偏好边。
     # 发现→生产图：概念节点 + 兴趣 signal + 进扩散（说与否交给表达机制）
     for mech in (res.get("new_mechanics") or [])[:3]:
         nid = "概念:%s" % str(mech.get("name", "")).split(":")[-1]
@@ -2234,17 +2538,19 @@ def sts2_beat(ctx, state):
         _cur_sig = ""
         try:
             _d0 = tr.state()
+            # v0.19.x mod 把 current_hp 放在 run 下（旧版在 player 下）：
+            # 两处签名必须同源，否则自己会话的推进会被当成"真人上手"。
+            _hp0 = ((_d0.get("player") or {}).get("current_hp")
+                    or (_d0.get("run") or {}).get("current_hp"))
             _cur_sig = "%s|%s|%s" % (
                 _d0.get("screen"),
                 (_d0.get("run") or {}).get("floor"),
-                (_d0.get("player") or {}).get("current_hp"))
+                _hp0)
         except Exception:                           # noqa: BLE001
             pass
         _prev_sig = str(st.get("last_sig") or "")
         _advanced = bool(_cur_sig and _prev_sig and _cur_sig != _prev_sig)
         st["last_sig"] = _cur_sig or _prev_sig      # 逐拍重定基线
-        if _advanced:
-            st["user_owns_ts"] = time.time()
         _user_at_game = False
         try:
             _fg = pc_autonomy.foreground_title()
@@ -2252,7 +2558,25 @@ def sts2_beat(ctx, state):
                                  and _title.lower() in str(_fg).lower())
         except Exception:                           # noqa: BLE001
             pass
-        if _advanced or _user_at_game:
+        # unattended（最高自主档）：无视"人在屏幕前"式让位（2026-11-10
+        # 用户指令"开了就玩，别干等"）——观战语义：你看得见她玩。
+        if str(pa.get("level", "")) == "unattended":
+            _user_at_game = False
+        # 2026-11-23 自伤修复：签名变化(_advanced)单凭自己不足以证明
+        # "用户在玩"——她自己的会话在转场/预算尽时 last_sig 更新滞后一拍，
+        # 下一拍必现 _advanced=True，被误盖 user_owns_ts 后自己把自己挡在
+        # 门外（21:14 开局的 FOOL/floor1→21:17 就被判 user_playing）。
+        # 门槛改为"用户此刻确实在电脑前"(user_present)：无人时签名变化=
+        # 她自己的推进，不盖戳不让位；人在场时签名变化仍是抢控实锤
+        # （10-18 事故护栏，前台标题取不到也认，见 test_state_advanced）。
+        try:
+            _user_here = bool(pc_autonomy.user_present(pa))
+        except Exception:                            # noqa: BLE001
+            _user_here = False
+        _user_drove = _advanced and _user_here
+        if _user_drove:
+            st["user_owns_ts"] = time.time()
+        if _user_drove or _user_at_game:
             return {"activity": "sts2", "done": True,
                     "result": "unavailable", "why": "user_playing",
                     "steps": 0}
@@ -2279,9 +2603,30 @@ def sts2_beat(ctx, state):
     except Exception:                               # noqa: BLE001
         pass
     budget = float(ctx["config"].get("sts2_session_budget_s", 420))
+    # 会话内让渡的"真人上手"证据（2026-11-23 修订）：必须前台是游戏窗口
+    # 且用户**此刻**有键鼠输入（idle<2s）。仅"她没动+画面变了"不够——
+    # 战斗转场/看牌浮层自然换屏也会满足，此前据此让渡属误判。
+    # idle 阈值刻意取小：看一眼不动手，2 秒后即失效；持续操作才为真。
+    def _user_touch():
+        if str(pa.get("level", "")) == "unattended":
+            return False
+        try:
+            _fg = pc_autonomy.foreground_title()
+            _idle = pc_autonomy.idle_seconds()
+            return bool(_title and _fg and _idle is not None
+                        and _title.lower() in str(_fg).lower()
+                        and _idle < 2.0)
+        except Exception:                           # noqa: BLE001
+            return False
+    # max_steps 从 400 提到可配的大值：400 步在战斗里只够 75~243 秒
+    # （每步含 state 拉取+扩散+0.4s sleep），远在 420 秒时间预算之前
+    # 撞上限"主动离场"，是"开了不打/打着打着停住"的元凶。时间预算
+    # 才是真闸；步数退化为防死循环兜底。
     res = play_session(tr, kg2, eng2, budget_s=budget, log=logger.info,
+                       max_steps=int(cfg.get("sts2_session_max_steps", 2000)),
                        gaming_probe=lambda: pc_autonomy.steam_games_running(
-                           pa, exclude=[_title.lower()]))
+                           pa, exclude=[_title.lower()]),
+                       user_touch_probe=_user_touch)
     if booted:
         res["self_booted"] = True
     st = state.setdefault("sts2", {})
@@ -2289,10 +2634,12 @@ def sts2_beat(ctx, state):
     # 把观察基线定在这里——下一拍的"板子自己动了"只剩一个解释：别人在玩。
     try:
         _dF = tr.state()
+        _hpF = ((_dF.get("player") or {}).get("current_hp")
+                or (_dF.get("run") or {}).get("current_hp"))
         st["last_sig"] = "%s|%s|%s" % (
             _dF.get("screen"),
             (_dF.get("run") or {}).get("floor"),
-            (_dF.get("player") or {}).get("current_hp"))
+            _hpF)
     except Exception:                               # noqa: BLE001
         pass
     # 让渡即过户（2026-10-18）：会话里检测到真人上手（yielded）→ 这个
@@ -2301,7 +2648,13 @@ def sts2_beat(ctx, state):
         st["user_owns_ts"] = time.time()
     # 新鲜度/计数只在真玩了一局才扣：unavailable/unknown 是环境不
     # 配合，惩罚渴望不成比例（一次菜单进不去 = 3 小时不想玩？）
-    if res.get("result") in ("victory", "defeat", "aborted"):
+    # 2026-11-23 再修：局未终离场（aborted + exit=budget/stuck，局面保留
+    # 续玩）同样**不**刷新 last_ts——否则会话撞 max_steps 离场后，下一拍
+    # 被 sts2_min_gap_s 短冷却挡在门外，游戏亮着停在战斗没人打（23:08
+    # floor13 实锤）。与 _sts2_settle 里 exit=budget/stuck 不做 sated 衰减
+    # 同一口径：没打完的事，既不兑现消耗，也不进入冷却。
+    if res.get("result") in ("victory", "defeat", "aborted") \
+            and res.get("exit") not in ("budget", "stuck"):
         st["last_ts"] = time.time()
         day = time.strftime("%Y%m%d")
         if st.get("day") != day:
@@ -2313,9 +2666,12 @@ def sts2_beat(ctx, state):
         _kb.persist_experience(kg2, _sts2_exp_path())
     except Exception:                               # noqa: BLE001
         pass
+    # 局终即收桌（2026-11-23 "死了或不想玩了把游戏关了"）：结算写完再关，
+    # 关闭结果写回状态供下一拍读；不拦主返回。
+    _closed = _sts2_close_after_run(ctx, state, res)
     return {"activity": "sts2", "done": True,
             "result": res.get("result"), "floor": res.get("floor"),
-            "steps": res.get("steps"), **settle}
+            "steps": res.get("steps"), "game_closed": _closed, **settle}
 
 
 def _browse_appeal(ctx, st):
@@ -2523,6 +2879,10 @@ def read_beat(ctx, state):
         except Exception:                         # noqa: BLE001
             pass
     st["seen"] = (seen + [path])[-200:]
+    # MIN_GAP 凭据（2026-11-25）：选择层按 state[name].last_ts 限流，
+    # read_beat 此前只写 self_read.seen，读过的活动永远不算"刚做过"，
+    # 连拍十几分钟把 browse/research 全挤掉。
+    state.setdefault("read", {})["last_ts"] = time.time()
     logger.info("[Act] 读完了 %s", path[:70])
     return {"done": True, "activity": "read", "next": "continue",
             "result": "ok", "steps": 0}
@@ -2686,6 +3046,67 @@ ACTIVITIES = [
 
 
 
+def _sts2_should_close_after_run(res, st):
+    """真打完一局（胜/败）→ 收屏并关游戏进程（2026-11-23 用户规则：
+    "死了或者不想玩了把游戏关了"）。三档门槛：
+      ① result 必须是真局终（victory/defeat），预算尽/卡住/让位都不算——
+         半局留桌面等下次续，不该被关掉；
+      ② 这局是她自己开的（self_opened_ts > user_owns_ts）——用户亲手开的
+         实例绝不能因为她打完一局就杀进程（10-18 抢控护栏）；
+      ③ 关游戏冷却窗内不重复操作（last_quit_ts，共用 put_down 的 10min）。
+    这是"局终即收桌"的即时路径，与"念头凉透"的双拍路径互补：前者看
+    结果（打完了），后者看欲望（不想打了）。"""
+    result = (res or {}).get("result")
+    # 2026-11-24 扩展（用户："别让游戏卡着不动，不玩就关了，说了多少次"）：
+    # 除真局终外，"推进失败/断链"这种她开了却根本没玩成的 unknown 也必须
+    # 收桌——否则游戏亮在主菜单没人动（11:01 实锤：unknown/stuck 卡菜单）。
+    # 仍不碰：aborted/budget（半局保留续玩）、yielded（让给用户）、unavailable。
+    if result not in ("victory", "defeat", "unknown"):
+        return False
+    if result == "unknown" and (res or {}).get("exit") == "budget":
+        return False
+    opened = float(st.get("self_opened_ts", 0) or 0)
+    owns = float(st.get("user_owns_ts", 0) or 0)
+    if not (opened > owns):                     # 用户开的实例，不碰
+        return False
+    if time.time() - float(st.get("last_quit_ts", 0) or 0) < 600:
+        return False
+    return True
+
+
+def _sts2_close_after_run(ctx, state, res):
+    """局终收桌：结算屏确认掉 → 关游戏进程释放运存。零异常外泄。"""
+    st = state.setdefault("sts2", {})
+    if not _sts2_should_close_after_run(res, st):
+        return False
+    try:
+        from sts2_sim.live_session import ModTransport
+        tr = ctx.get("sts2_transport") or ModTransport(base=str(
+            (ctx.get("config") or {}).get(
+                "sts2_api", "http://127.0.0.1:8080")))
+        if tr.health():
+            d = tr.state()
+            avail = d.get("available_actions") or []
+            # 结算屏→确认；普通屏（局刚结束画面未翻）→存档退出
+            if d.get("screen") == "GAME_OVER" and "continue_game_over" in avail:
+                tr.action({"action": "continue_game_over"})
+            elif "save_and_quit" in avail:
+                tr.action({"action": "save_and_quit"})
+        okc, _w = pc_autonomy.close_app(
+            (ctx.get("config") or {}), "sts2",
+            killer=ctx.get("app_killer"))
+        st["last_quit_ts"] = time.time()
+        st["unwanted_streak"] = 0
+        logger.info("[Act] sts2 局终(%s)→%s（运存%s）",
+                    res.get("result"),
+                    "已存档并关闭游戏" if okc else "收屏（进程未关）",
+                    "已释放" if okc else "仍被占用")
+        return bool(okc)
+    except Exception:                           # noqa: BLE001
+        logger.debug("[Act] sts2 局终关游戏失败", exc_info=True)
+        return False
+
+
 def _sts2_put_down_if_unwanted(ctx, state):
     """不想打了就把桌**彻底**收拾掉（2026-10-17 用户规则，教过她的运存
     知识落到行为）：游戏还开着、但"想玩"的念头已凉透 → ①局内先
@@ -2744,6 +3165,14 @@ def _pl_activity_plugins():
 
 ACTIVITIES += _pl_activity_plugins()
 
+# 事业型信息源（2026-11-10 扩建）：晨报/N2 生词本/卡组笔记。projects 对
+# 本模块的引用全部是函数内延迟导入，无循环加载风险。
+try:
+    import projects as _projects
+    ACTIVITIES += _projects.ACTIVITY_SPECS
+except Exception as _pe:                          # noqa: BLE001
+    logger.warning("[Act] projects 活动未注册: %r", _pe)
+
 
 def beat(ctx, trigger: str = "sweep"):
     """living_loop daemon 的每拍入口（事件提前唤醒或安全网巡检）。
@@ -2772,7 +3201,13 @@ def beat(ctx, trigger: str = "sweep"):
             if not ok:
                 continue
             last = float(state.get(name, {}).get("last_ts", 0) or 0)
-            if now - last < MIN_GAP_S:
+            # 2026-11-23：sts2 从全局 15min 硬闸豁免——游戏是一段连续体验，
+            # 打完想接着打不该被时钟硬挡（用户实锤："死了或不想玩就关了，
+            # 为什么要硬冷却"）。改为可配短冷却，仅防同拍重复启动/抖动；
+            # "不想玩了"由 _sts2_put_down_if_unwanted 的欲望判定负责，不是时钟。
+            _gap = (float(ctx["config"].get("sts2_min_gap_s", 120))
+                    if name == "sts2" else MIN_GAP_S)
+            if now - last < _gap:
                 continue
             raw = float(appeal_f(ctx, state))
             score = raw * _drive_scale(ctx, name)
@@ -2813,7 +3248,10 @@ def beat(ctx, trigger: str = "sweep"):
         _sw = (best != prev.get("name") and prev.get("name")
                and prev_score >= best_score * STICK_MARGIN)
     ranked = sorted(cands, key=lambda x: -x[1])
-    if _sw:
+    # 坚守只在有真实竞争候选时才有意义（best 在场）：无候选时坚守会把
+    # 被 MIN_GAP/饱足挡掉的旧承诺复活重跑（2026-11-15 P5：A4 连听实锤
+    # ——刚听完第二拍 SN switch_gate 判"留"→ 饱足闸被绕过）。
+    if _sw and best is not None:
         for i, row in enumerate(ACTIVITIES):
             if row[0] == prev.get("name"):
                 best, best_score = prev["name"], prev_score
@@ -2856,6 +3294,10 @@ def beat(ctx, trigger: str = "sweep"):
         _save_state(state)
     result["appeal"] = round(executed[1], 3)
     result["trigger"] = trigger
+    # 结果契约：活动自报名（供 presence/观测/测试读）。beat_f 已自报
+    # 时不覆盖（2026-11-15 P5：新活动返回 dict 缺 activity 键 → 读方
+    # KeyError）。
+    result.setdefault("activity", executed[0])
     return result
 
 

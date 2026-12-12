@@ -4,8 +4,10 @@ from datetime import datetime
 from typing import List, Dict, Any
 import sys
 import re
+import time
 import json as _json
 
+from collections import deque
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.output_parsers import JsonOutputParser
 
@@ -194,18 +196,28 @@ def render_recent_dialogue(entries: list, limit: int = 6,
     因此被当成"我刚答的"）；无 time/非法 time 的条目保持旧标签，
     时间未知就不标，不虚构。"""
     lines = []
+    # P5.22 L3：claim 账消费——上一轮发言里"未引用证据"的第一人称
+    # 叙述句，回流时显式标注。旧行无 claims 字段=无标注（保守：
+    # 既不背书也不否定，只是不再让无据叙述以"已核实"的面目续写）。
+    def _claims_note(x):
+        ng = [c for c in (x.get("claims") or [])
+              if isinstance(c, dict) and c.get("ungrounded")]
+        return ("（注：其中" + "、".join(
+            "“" + str(c.get("s") or "")[:20] + "…" + "”"
+            for c in ng[:2]) + "当时没引用证据，是随口叙述——"
+            "别当核实过的事实接着说）") if ng else ""
     for x in entries[-limit:]:
         ui = str(x.get("user_input") or "")
         sr = str(x.get("system_response") or "")
         t = _rel_time(x.get("time"))
         if x.get("proactive") or ui.startswith("(主动"):
             lines.append("FAS（我主动说的" + (f"，{t}" if t else "") + "）："
-                         + (sr or ui)[:max_chars])
+                         + (sr or ui)[:max_chars] + _claims_note(x))
         elif ui and not ui.startswith("(FAS"):
             lines.append((f"用户（{t}说）：" if t else "用户：") + ui[:max_chars])
             if sr:
                 lines.append((f"FAS（{t}答的）：" if t else "FAS（我刚答的）：")
-                             + sr[:max_chars])
+                             + sr[:max_chars] + _claims_note(x))
         else:
             lines.append("FAS：" + (ui or sr)[:max_chars])
     return "\n".join(lines)
@@ -219,6 +231,16 @@ RECONSTRUCT_PROMPT = ChatPromptTemplate.from_messages([
 ANSWER_SYSTEM_PROMPT = ANSWER_GENERATE  # Architecture Refactor 0.1: 统一模板（合并知识+社交）
 
 SOCIAL_ANSWER_SYSTEM_PROMPT = ANSWER_GENERATE  # 已合并到 ANSWER_GENERATE，保留变量名向后兼容
+
+
+def _qwen_model() -> str:
+    """qwen 系实际模型名的单一读取点（config.qwen_model，默认历史值）。
+    经模块级 config 读取（NLPProcessor 不持 config 引用）；懒 import 防环。"""
+    try:
+        import config as _c
+        return str(_c.DEFAULT_CONFIG.get("qwen_model", "qwen-flash"))
+    except Exception:
+        return "qwen-flash"
 
 
 class NLPProcessor:
@@ -240,19 +262,21 @@ class NLPProcessor:
         elif self._provider_name in ("mimo", "xiaomi"):
             self.model = "mimo-v2.6-flash"
         elif self._provider_name in ("qwen", "qianwen", "tongyi"):
-            self.model = "qwen-flash"
+            self.model = _qwen_model()
         else:
             self.model = "qwen2.5:7b-instruct-q5_k_m"
         # 对话回答模型（2026-09-22 全档统一 mimo-v2.6-flash，不再有 pro/便宜档之分）
         self._chat_model = (
             "mimo-v2.6-flash" if self._provider_name in ("mimo", "xiaomi")
-            else "qwen-flash" if self._provider_name in ("qwen", "qianwen", "tongyi")
+            else self.model if self._provider_name in ("qwen", "qianwen", "tongyi")
             else self.model)
         self._apply_fast_parse()
 
         logger.info(f"[NLP] 初始化开始 (provider={self._provider_name}, model={self.model})")
 
-        self.logs = []
+        # 无界结构上限（2026-11-29 性能审计）：每回合 +2 条永不裁剪的旧
+        # list → 有界环（/api/nlp/logs 只看近期，语义不变）
+        self.logs = deque(maxlen=300)
         self.chain = None
 
         # Initialize LLM backend
@@ -277,7 +301,7 @@ class NLPProcessor:
         if self._provider_name == "deepseek":
             return "deepseek-v4-flash"
         if self._provider_name in ("qwen", "qianwen", "tongyi"):
-            return "qwen-flash"
+            return _qwen_model()
         return self.model
 
     def _init_fast_backend(self):
@@ -431,12 +455,12 @@ class NLPProcessor:
         elif provider in ("mimo", "xiaomi"):
             self.model = "mimo-v2.6-flash"
         elif provider in ("qwen", "qianwen", "tongyi"):
-            self.model = "qwen-flash"
+            self.model = _qwen_model()
         elif provider == "ollama":
             self.model = "qwen2.5:7b-instruct-q5_k_m"
         self._chat_model = (
             "mimo-v2.6-flash" if provider in ("mimo", "xiaomi")
-            else "qwen-flash" if provider in ("qwen", "qianwen", "tongyi")
+            else self.model if provider in ("qwen", "qianwen", "tongyi")
             else self.model)
         self._apply_fast_parse()
         self._init_backend()
@@ -499,6 +523,9 @@ class NLPProcessor:
 
         except Exception as e:
             logger.warning(f"[NLP] 首次解析失败: {e}，重试中...")
+            # O8（2026-11-29 性能审计）：重试加 1.5s 退避——旧实现失败后
+            # 立即原样重发，把 120s 超时链放大 2 倍且对瞬时限流无缓解。
+            time.sleep(1.5)
             try:
                 current_date = datetime.now().strftime("%Y年%m月%d日 %A")
                 raw_result = self.chain.invoke({
@@ -692,6 +719,27 @@ class NLPProcessor:
 
     # ── Level 1 短回应生成 ────────────────────────────────
 
+    def _epistemic(self, user_prompt: str) -> str:
+        """POC3-13 认识论标注钩子（app 注入 cc 旁路方法；缺席/异常=原样，默认关逐字节等价）。
+        与 grounding_filter 同注入惯例：认知核不依赖语言层，测试不注入即不启用。"""
+        _fn = getattr(self, "epistemic_annotate", None)
+        if not _fn:
+            return user_prompt
+        try:
+            return _fn(user_prompt) or user_prompt
+        except Exception:                        # noqa: BLE001
+            return user_prompt
+
+    def _epistemic_repair(self, out: str) -> str:
+        """POC3-13/D 输出尾修复（委派 cc；缺席/异常=原样，宁全勿残）。"""
+        _fn = getattr(self, "epistemic_repair_output", None)
+        if not _fn:
+            return out
+        try:
+            return _fn(out) or out
+        except Exception:                        # noqa: BLE001
+            return out
+
     def answer_short(self, text: str, action_result: dict = None,
                      cognitive_context: dict = None,
                      native_dialogue: bool = False) -> str:
@@ -706,10 +754,19 @@ class NLPProcessor:
                                         render_action_evidence, EV_NONE)
         cog = cognitive_context or {}
         blocks = []
+        # 结构化推理邻域（2026-11-12）：图谱分类闭包/因果链/默认-例外的
+        # 推论路径（reasoning.py 渲染），让两跳外的蕴含也能进回答——
+        # 推论行自带 ** 标记与路径，模型不会把它们当成直接观察。
+        _rbl = str(cog.get("reasoning_block") or "")
+        if _rbl:
+            blocks.append(_rbl)
         # P5.17 S2：主体事实与认识状态（与 L2/主动同源，派生自现有真源）
         _sf = cog.get("self_facts")
         if _sf:
             blocks.append(_sf)
+        _led1 = str(cog.get("evidence_ledger") or "")
+        if _led1:
+            blocks.append(_led1)
         ev = action_result or {}
         if ev and not ev.get("status"):
             ev = classify_action_evidence(ev, source="turn:l1")
@@ -764,10 +821,13 @@ class NLPProcessor:
                           "不要原样念给用户）】\n" + _cstate[:1400])
         user_prompt = _redact_names("\n\n".join(
             blocks + [f"【用户的话】\n{text}", "请回应："]))
+        user_prompt = self._epistemic(user_prompt)
         try:
             ans = self._invoke_with_context(
                 ANSWER_SHORT, user_prompt, recent, native_dialogue, "answer_l1")
             out = (ans or "").strip()
+            if out:
+                out = self._epistemic_repair(out)
             if out in ("空字符串", '""', "''", "无"):
                 out = ""
             # 失败/空产出返回 None 而非 ""（2026-10-22 吞消息修复）：
@@ -982,6 +1042,8 @@ class NLPProcessor:
                 logger.warning(f"[Memory] LLM 返回非字典格式 (attempt {_attempt+1})")
             except Exception as _retry_e:
                 if _attempt == 0:
+                    # O8（2026-11-29 性能审计）：重试退避 2s（同解析路径）
+                    time.sleep(2.0)
                     logger.warning(f"[Memory] 首次提取失败: {_retry_e}，重试中...")
                 else:
                     logger.exception(f"[Memory] 重试仍失败: {_retry_e}")
@@ -1253,7 +1315,8 @@ class NLPProcessor:
                 elif str(nid).startswith("话语_"):
                     _prov = "用户原话·可引"
                 elif _src in ("curiosity_auto", "curiosity", "summary",
-                              "auto", "claude_prior") or (not _src and not _txt):
+                              "auto", "claude_prior", "induction") or \
+                        (not _src and not _txt):
                     _prov = "系统推断/摘要·不可当用户原话"
                 else:
                     _prov = "记忆(非逐字·勿当原话引用)"
@@ -1301,15 +1364,88 @@ class NLPProcessor:
                         rel = getattr(e, 'relation', e.get('relation', '') if isinstance(e, dict) else '')
                         w = getattr(e, 'weight', e.get('weight', 0) if isinstance(e, dict) else 0)
                         act = getattr(e, 'activation', e.get('activation', 0) if isinstance(e, dict) else 0)
-                        topk_edge_str += f"{i+1}. {src} -[{rel}]-> {dst} (边权:{w:.2f}, 激活:{act:.2f})\n"
+                        # 主张等级标注（M1 2026-11-21）：未核实声称必须让语言
+                        # 层看见——实测缺标注时模型把来源声称当确定事实回答，
+                        # 甚至编造第三方（"昆仑集团收购"幻觉案）。零 extra_attrs
+                        # 的旧边零变化。
+                        _xa = getattr(e, 'extra_attrs', {}) or {}
+                        _mark = ""
+                        if _xa.get("fact") or _xa.get("claim"):
+                            _claim = str(_xa.get("claim") or "")
+                            _tier = {"source_claim": "未核实声称（只能转述"
+                                     "说'新闻这么讲'，绝不能当事实断定）",
+                                     "user_report": "用户转述",
+                                     "self_restatement": "系统复述（未核实）"
+                                     }.get(_claim,
+                                           "已核实" if _xa.get("verified")
+                                           else "未核实")
+                            _mark = f" ｜ 主张:{_tier}"
+                        _exc = str(_xa.get("excerpt") or "")[:60]
+                        if _exc:
+                            _mark += f" ｜ 原文:{_exc}"
+                        topk_edge_str += (f"{i+1}. {src} -[{rel}]-> {dst} "
+                                          f"(边权:{w:.2f}, 激活:{act:.2f})"
+                                          f"{_mark}\n")
+
+            # ── 时序认知块（M2 2026-11-21）：事件时间进回答上下文 ──
+            # 只用 topk 事件节点自带的结构化时间（event_time=发生时间，
+            # reported_at=报道时间），两者区分；缺时间如实标"未知"——
+            # 语言层从此能回答"最近/以前/何时"类问题而不混淆先后。
+            _temporal_hint = any(k in str(original_text or "") for k in (
+                "现在", "最近", "目前", "当前", "以前", "之前", "历史",
+                "变化", "什么时候", "何时", "先后", "接着", "后来"))
+            _ev_nodes = [n for n in topk_nodes[:15]
+                         if (getattr(n, "extra_attrs", {}) or {})
+                         .get("type") == "world_event"]
+            if _temporal_hint and _ev_nodes:
+                _tl_lines = []
+
+                def _ev_time_key(_n):
+                    _a = getattr(_n, "extra_attrs", {}) or {}
+                    return str(_a.get("event_time")
+                               or _a.get("reported_at") or "9999")
+
+                _ev_sorted = sorted(_ev_nodes, key=_ev_time_key)
+                for _ev in _ev_sorted[:6]:
+                    _ea = getattr(_ev, "extra_attrs", {}) or {}
+                    _et = str(_ea.get("event_time") or "未知")
+                    _ra = str(_ea.get("reported_at") or "未知")
+                    _basis = str(_ea.get("event_time_basis") or "")
+                    _et_s = _et + ("（原文标注）" if _basis == "explicit"
+                                   else "（按阅读时点解析）"
+                                   if _basis == "relative_resolved"
+                                   else "（未知——证据里没有明确日期）"
+                                   if _et == "未知" else "")
+                    _claim_t = {"source_claim": "来源声称·未核实",
+                                "user_report": "用户转述",
+                                "self_restatement": "系统复述"}.get(
+                        str(_ea.get("claim") or ""), "未核实")
+                    _tl_lines.append(
+                        f"- {_ea.get('actor', '')}"
+                        f"{_ea.get('action', '')}"
+                        f"{('于' + str(_ea.get('object'))) if _ea.get('object') else ''}"
+                        f"｜发生时间:{_et_s}｜报道(看到)时间:{_ra[:16]}"
+                        f"｜主张:{_claim_t}")
+                if _tl_lines:
+                    topk_edge_str += ("\n【事件时间线】（发生时间≠报道时间；"
+                                      "标注'未知'的是证据里没有日期，不要编）\n"
+                                      + "\n".join(_tl_lines) + "\n")
 
             # ── 构建认知上下文块 ──
+            # P5.22 L2：证据清单尾部注入（app 已按开关装配；缺键=零变化）
+            _led = str(cognitive_context.get("evidence_ledger") or "")
+            _rblk = str(cognitive_context.get("reasoning_block") or "")
             cog_str = f"""【交流认知分析】
 言外行为: {cognitive_context.get('illocutionary_act', 'assertive')}
 对话行为: {cognitive_context.get('dialogue_act', 'information_statement')}
 回应期待: {cognitive_context.get('response_expectation', 'medium')}
 建议目标: {', '.join(cognitive_context.get('suggested_reply_goals', ['acknowledge']))}
 """
+            if _led:
+                cog_str = cog_str + chr(10) + _led
+            if _rblk:
+                # 推理邻域块（reasoning.py）：分类/因果/默认-例外的推论路径
+                cog_str = cog_str + chr(10) + _rblk
 
             # ── MODE（LLM 参与模式）与注意力上下文 ──
             # （Bug 修复 2026-09-19：此块原来在 cog_str 定义之前执行 `cog_str +=`，
@@ -1670,12 +1806,13 @@ class NLPProcessor:
 {original_text}
 
 请根据以上认知分析自然回应：""")
+                user_prompt = self._epistemic(user_prompt)
 
                 answer_text = self._invoke_with_context(
                     SOCIAL_ANSWER_SYSTEM_PROMPT, user_prompt, recent,
                     native_dialogue, "answer_social")
                 logger.info(f"[Answer] (社交) 生成完成: {answer_text[:120]}...")
-                return answer_text.strip()
+                return self._epistemic_repair(answer_text.strip())
 
             # ── 知识/经历回应 ──
             user_prompt = _redact_names(f"""{cog_str}
@@ -1686,11 +1823,13 @@ class NLPProcessor:
 {original_text}
 
 请根据以上认知分析及你的记忆回应：""")
+            user_prompt = self._epistemic(user_prompt)
 
             answer_text = self._invoke_with_context(
                 ANSWER_SYSTEM_PROMPT, user_prompt, recent,
                 native_dialogue, "answer")
             logger.info(f"[Answer] 生成完成: {answer_text[:120]}...")
+            answer_text = self._epistemic_repair(answer_text.strip())
             return answer_text.strip()
 
         except Exception as e:

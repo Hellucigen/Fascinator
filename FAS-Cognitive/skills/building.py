@@ -150,8 +150,13 @@ class BuildSimpleShelter(_PlaceSequence):
         z0 = round(float(pos.get("z", 0)))
         cells = []
         for h in range(2):
-            ring = [(x0 - 1 + i, z0 - 1), (x0 - 1 + i, z0 + 1),
-                    (x0 - 1, z0 - 1 + i), (x0 + 1, z0 - 1 + i)]
+            # 3x3 一圈：北/南两排各 3 格，东西两侧各 3 格，去重后正好 8 格。
+            # 2026-11-04 修：此前 `i` 未定义（漏了这层循环）⇒ plan() 必然
+            # NameError，`build_simple_shelter` 在运行期从未成功产出过放置序列。
+            ring = []
+            for i in range(3):
+                ring += [(x0 - 1 + i, z0 - 1), (x0 - 1 + i, z0 + 1),
+                         (x0 - 1, z0 - 1 + i), (x0 + 1, z0 - 1 + i)]
             seen = set()
             for (cx, cz) in ring:
                 if (cx, cz) in seen or (cx == x0 and cz == z0 + 1 and h == 0):

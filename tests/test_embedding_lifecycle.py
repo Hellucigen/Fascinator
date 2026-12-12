@@ -68,6 +68,11 @@ class FakeProvider:
     def encode_single(self, text):
         return self._vec(text)
 
+    def encode_query(self, query):
+        """P5.34② 查询带检索指令：桩与生产同形（确定性假向量）。"""
+        self.encode_events.append(1)
+        return self._vec(query)
+
 
 def mkgraph(n=20, tag="概念"):
     kg = KnowledgeGraph()

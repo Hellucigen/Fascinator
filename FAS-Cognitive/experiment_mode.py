@@ -117,7 +117,8 @@ def configure(config) -> None:
     """装配期注入（app 启动即调；测试可注入自定义 dict）。
     环境变量 FAS_EXPERIMENT_MODE（兼容 EXPERIMENT_MODE）非空时覆写 mode；
     若配置了 seed，立即统一播种（random/numpy/torch 已加载者）。"""
-    global _CFG, _SANDBOX_ONLY_SEED
+    # 只声明真正会重绑定的 _CFG；_SANDBOX_ONLY_SEED 由 _apply_seed 负责写入。
+    global _CFG
     with _LOCK:
         _CFG = dict((config or {}).get("experiment") or {})
     for var in _ENV_VARS:
@@ -136,6 +137,8 @@ def configure(config) -> None:
 def _apply_seed() -> None:
     """实验 seed 播种（random/numpy/torch 全部统一；torch 未加载则跳过，
     不得因播种触发大型库加载）。"""
+    # 必须保留 global：本函数末尾 `_SANDBOX_ONLY_SEED = s` 是**重绑定**，
+    # 去掉 global 会静默变成局部变量，banner 记录就永远是 None。
     global _SANDBOX_ONLY_SEED
     s = seed_value()
     if s is None:

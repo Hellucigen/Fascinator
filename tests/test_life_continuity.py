@@ -96,6 +96,12 @@ def mk_env(search_results=None, gaps=None,
     # 外部服务隔离：STS2 桥是否在线属于用户环境，不该影响本测试断言
     # （游戏开着时它本就该是合法候选，"预算耗尽真安静"必须排除它）
     cfg["activity_sts2"] = False
+    # 2026-11-15 P5 后活动版图隔离：本文件测 browse/research/预算/安静
+    # 的机制；常驻生活/治理批各有专属套件，这里默认全关。
+    for _k in ("activity_digest", "activity_n2", "activity_wiki",
+               "activity_track", "activity_sediment",
+               "activity_cross_relate", "activity_intake"):
+        cfg[_k] = False
     cfg["living_loop_max_activities_open"] = 1
     cfg["living_loop_daily_web_budget"] = 60
     eng = DiffusionEngine(kg, cfg)
@@ -126,6 +132,15 @@ def act_rows(td):
 
 def cands_of(ctx):
     return {c: (s, k) for c, s, k, _e in AC._graph_strength(ctx)}
+
+
+def _act(name):
+    """按名取活动行（2026-11-15 P5：位置索引在 review/tidy/read/watch
+    插队与 projects 活动追加后指错行——review/tidy 顶掉了 [1]/[2]）。"""
+    for row in AC.ACTIVITIES:
+        if row[0] == name:
+            return row
+    raise KeyError(name)
 
 
 def new_activity(concept, state="active", created=None, updated=None,
@@ -168,8 +183,8 @@ check("C2 激活跌到 0 强度只减半不消失（短暂失焦≠遗忘问题�
       abs(c2[0] - 0.3) < 0.01 and c2[0] > 0, str(c2))
 check("C3 强度随激活连续变化（非档位跳变）",
       c[0] > c2[0] and c2[0] > 0, f"{c} vs {c2}")
-avail, _ = AC.ACTIVITIES[2][1](ctx)
-appeal = AC.ACTIVITIES[2][2](ctx, {})
+avail, _ = _act("research")[1](ctx)
+appeal = _act("research")[2](ctx, {})
 check("C4 appeal 读的就是这个图谱量（候选行=竞争强度，无硬编码）",
       avail and abs(appeal - c2[0]) < 0.01, str((appeal, c2)))
 
@@ -397,6 +412,9 @@ td, ctx = mk_env(search_results=[])
 fresh_harvest()
 _f0 = AC._forum_items
 AC._forum_items = lambda cfg: []        # 安静场景=论坛今天也没东西（隔离网络）
+# 2026-11-15 browse 设计演进（10-18 修死锁）：browse 是常驻散步欲望
+# （配了 feeds 就会去巡逻）——"无事可做"面需连欲望源一起闭掉。
+ctx["config"]["activity_forum_feeds"] = []
 try:
     out = AC.beat(ctx, trigger="sweep")
 finally:
@@ -507,15 +525,15 @@ _rp0 = LL.read_page
 try:
     AC._forum_items = lambda cfg: []            # 今天论坛里没她在意的东西
     st0 = {"browse": {}}
-    a0 = AC.ACTIVITIES[1][2](ctx, st0)
+    a0 = _act("browse")[2](ctx, st0)
     _sh = AC._load_state()
     AC.browse_beat(ctx, _sh)                    # 空手而归 ×3（共享 state）
     AC.browse_beat(ctx, _sh)
     AC._save_state(_sh)
     st2 = {"browse": AC._load_state().get("browse", {})}
-    a2 = AC.ACTIVITIES[1][2](ctx, st2)
+    a2 = _act("browse")[2](ctx, st2)
     AC.browse_beat(ctx, AC._load_state())
-    a3 = AC.ACTIVITIES[1][2](
+    a3 = _act("browse")[2](
         ctx, {"browse": AC._load_state().get("browse", {})})
     check("B7 连次空手而归 ⇒ 逛的欲望逐次减半（状态梯度，非一刀切 30 分钟；"
           "地板 0.25=最低好奇不至于永远不想逛）",
@@ -530,7 +548,7 @@ try:
     LL.read_page = lambda u, **k: {"ok": True, "text": "正文内容示例若干",
                                    "url": u}
     AC.browse_beat(ctx, AC._load_state())
-    a4 = AC.ACTIVITIES[1][2](
+    a4 = _act("browse")[2](
         ctx, {"browse": AC._load_state().get("browse", {})})
     check("B9 真逛到新东西 ⇒ 折扣回血、兴趣复燃（欲望被满足喂大而非耗尽）",
           a4 > a3, str((round(a3, 3), round(a4, 3))))
@@ -580,14 +598,14 @@ kg.add_edge(Edge(src="Self", dst="量子达尔文", relation="正在学习", wei
 kg.nodes["量子达尔文"].activation = 0.6
 kg.add_edge(Edge(src="Self", dst="量子达尔文", relation="当前目标", weight=0.6))
 seed_ledger(td, [new_activity("量子达尔文", state="active")])
-ok0, _ = AC.ACTIVITIES[1][1](ctx) and AC.ACTIVITIES[2][1](ctx)
+ok0, _ = _act("browse")[1](ctx) and _act("research")[1](ctx)
 ledp = os.path.join(td, "living_ledger.json")
 _lf = json.load(open(ledp, encoding="utf-8"))
 import datetime as _dtm
 _lf["daily_web_calls"] = {_dtm.date.today().isoformat(): 60}  # mk_env 预算=60
 json.dump(_lf, open(ledp, "w", encoding="utf-8"), ensure_ascii=False)
-b_avail, _ = AC.ACTIVITIES[1][1](ctx)
-r_avail, _ = AC.ACTIVITIES[2][1](ctx)
+b_avail, _ = _act("browse")[1](ctx)
+r_avail, _ = _act("research")[1](ctx)
 check("R1' 预算耗尽 ⇒ browse 与 research 双双不可选（不再'想做但做不了'，"
       "音乐等零成本活动不受影响）",
       ok0 and not b_avail and not r_avail, str((b_avail, r_avail)))

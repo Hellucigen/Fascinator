@@ -4,6 +4,7 @@
 """
 import os
 import sys
+import time
 
 _r = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, _r)
@@ -72,8 +73,8 @@ out = render_cognitive_state(kg, ci=FakeCI(),
                              said_recent=[("我昨天聊过退相干", "10:00")])
 check("R1 节点性质标注：概念/待验证联想/已消逝",
       "概念" in out and "待验证联想" in out and "已不存在" in out)
-check("R2 边渲染保留方向语义与权重",
-      "量子纠缠 -导致-> 退相干（权重 0.62）" in out)
+check("R2 边渲染保留方向语义与权重（2026-12-01 子图格式：源 -[关系]-> 目标）",
+      "量子纠缠 -[导致]-> 退相干（权重 0.62）" in out)
 check("R3 最近说过的话进入上下文（防复读）", "我昨天聊过退相干" in out)
 check("R4 内容/来源随节点呈现", "一种粒子间的关联现象" in out)
 st = InternalState(kg=None, config={}, data_dir="/tmp/isx1")
@@ -130,9 +131,19 @@ ci_idle = Node(id="CI_idle01", label="declarative-episodic",
                             "status": "ready",
                             "basis": ["量子纠缠", "退相干"]})
 raw_no_user = ["- 19:00 我主动说：关于被看见我想了想", "- 19:01 我答：嗯"]
-raw_user_deep = ["- 19:20 我主动说：刚逛到个鼠标",
-                 "- 19:21 用户说：说到被看见，震动算不算一种确认"]
-_fake = types.SimpleNamespace(kg=kg, _GOAL_NAT={})
+# 场景在线窗=5min，夹具必须用“此刻”而非写死钟点（否则过一点时间就假离线）
+raw_user_deep = [
+    "- %s 我主动说：刚逛到个鼠标" % time.strftime(
+        "%H:%M", time.localtime(time.time() - 60)),
+    "- %s 用户说：说到被看见，震动算不算一种确认" % time.strftime(
+        "%H:%M", time.localtime()),
+]
+_fake = types.SimpleNamespace(
+    kg=kg, _GOAL_NAT={},
+    # 2026-11-10 补 stub：build_proactive_user 现调 self.epistemic_annotate
+    # （POC3-13 认识论标注旁路）——测试语境返回原文即可（标注是生成侧
+    # 装饰，非断言对象；此前 stub 缺此属性导致 S1-S3 既有失败）。
+    epistemic_annotate=lambda t: t)
 check("S1 活动偶遇+用户不在场 → 场景=偶遇小事",
       scene_for_ci(ci_mouse, raw_no_user, kg)[0] == "偶遇小事")
 check("S2 用户在说话 → 场景=闲聊延续（深浅权还给对话）",
@@ -167,6 +178,8 @@ check("S8 90min 前的活动节点 → 空闲随想（旧研究搁置≠刚遇�
           "type": "communication_intention",
           "basis": ["Activity_research_stalled_旧"]}), raw_no_user, kg
       )[0] == "空闲随想")
+check("S8b 4.5h 前的用户发言≠此刻在聊（19:53 全天沉默实锤）",
+      scene_for_ci(ci_mouse, ["- 15:16 用户说：中午好"], kg)[0] == "偶遇小事")
 u2 = _CC.build_proactive_user(_fake, ci_mouse, "【ctx】", raw_user_deep)
 check("S8 闲聊延续定调允许深入（没有压浅话术）",
       "往深里说完全合法" in u2 and "别把它搬来" not in u2)

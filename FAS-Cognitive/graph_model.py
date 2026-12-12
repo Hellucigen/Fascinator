@@ -194,6 +194,13 @@ def is_cognitive_visible(node) -> bool:
     表达边界修复）——它们参与扩散与排序，但永不作为语义素材外显。
     """
     attrs = getattr(node, "extra_attrs", {}) or {}
+    # 时间事实显式授权（2026-11-23 用户要求"时间设为认知可见"）：
+    # 仅带 cognitive_visible=True 标记的节点（当前=时钟状态节点）豁免下面两道
+    # 禁入闸——它携带的 date/hour/bucket 是真实世界事实，可被召回进回答区。
+    # 精确豁免而非放开 CONTENT_SCAFFOLD_TYPES：时段桶/时间链锚仍是不可言说的
+    # 脚手架（否则度大+常驻地板会挤进 basis，重演 C1/C2 污染）。
+    if attrs.get("cognitive_visible") is True:
+        return True
     if is_modulator_node(node):
         return False
     if is_content_scaffold(node):
@@ -455,6 +462,13 @@ class KnowledgeGraph:
         self.nodes: dict[str, Node] = {}     # id → Node
         self.edges: list[Edge] = []
         self._lock = threading.RLock()
+        # P0-2（2026-11-29 性能审计）：文件基数基线——意外缩小保险 v2 用。
+        # load 成功时记录旧文件节点数，每次成功保存后更新为本次基数。
+        self._file_nodes_baseline = 0
+        # O6（2026-11-29 性能审计）：结构纪元——派生集合（INFRA/emotion 候选
+        # 等 label/type 静态集合）的缓存失效键。只在节点/边**集合成员**变化
+        # 时递增；权重合并/upsert 属性更新等高频写不递增（活跃期缓存稳定）。
+        self._epoch = 0
 
         # ---- 邻接索引（派生缓存，Architecture 性能改造 2026-09）----
         # 不变量：kg.edges 列表是唯一真相；三个索引与列表语义逐条一致
@@ -515,6 +529,7 @@ class KnowledgeGraph:
             for seq, e in enumerate(self.edges):
                 e._seq = seq
                 self._index_edge(e)
+            self._epoch += 1                 # O6：批量直写后整体失效一次
 
     # ---- 节点操作 ----
 
@@ -534,7 +549,9 @@ class KnowledgeGraph:
                 try:
                     fn(node.id)
                 except Exception:
-                    pass
+                    logger.debug("[Graph] 节点新增回调失败（观察者隔离，"
+                                 "图操作不受影响）: %r", fn, exc_info=True)
+            self._epoch += 1                 # O6：结构纪元递增
             return True
 
     def upsert_node(self, node: Node, source: str = None):
@@ -564,7 +581,9 @@ class KnowledgeGraph:
                     try:
                         fn(node.id)
                     except Exception:
-                        pass
+                        logger.debug("[Graph] 节点新增回调失败（upsert，观察者"
+                                     "隔离）: %r", fn, exc_info=True)
+            self._epoch += 1                 # O6：label/成员可变，双分支都递增
 
     def remove_node(self, node_id: str) -> bool:
         with self._lock:
@@ -585,8 +604,9 @@ class KnowledgeGraph:
                 try:
                     fn(node_id)
                 except Exception:
-                    pass
+                    logger.debug("[Graph] 节点移除回调失败（观察者隔离）: %r", fn, exc_info=True)
             self._note_evo("node_removed", "node", node_id)
+            self._epoch += 1                 # O6：结构纪元递增
             return True
 
     def get_node(self, node_id: str):
@@ -663,6 +683,7 @@ class KnowledgeGraph:
                 return True
             self.edges.append(edge)
             self._index_edge(edge)
+            self._epoch += 1                 # O6：新边入图（权重合并不递增）
             self._note_evo("edge_added", "edge", f"{edge.src}->{edge.dst}",
                            {"src": edge.src, "dst": edge.dst,
                             "relation": edge.relation, "weight": edge.weight})
@@ -680,7 +701,7 @@ class KnowledgeGraph:
                         try:
                             fn(e)
                         except Exception:
-                            pass
+                            logger.debug("[Graph] 边移除回调失败（观察者隔离）: %r", fn, exc_info=True)
                     removed = True
                 else:
                     kept.append(e)
@@ -688,6 +709,7 @@ class KnowledgeGraph:
             if removed:
                 self._note_evo("edge_removed", "edge", f"{src}->{dst}",
                                {"src": src, "dst": dst, "relation": relation})
+                self._epoch += 1             # O6：结构纪元递增
             return removed
 
     def remove_edges(self, src: str = None, dst: str = None, relation: str = None) -> int:
@@ -708,7 +730,7 @@ class KnowledgeGraph:
                         try:
                             fn(e)
                         except Exception:
-                            pass
+                            logger.debug("[Graph] 边移除回调失败（观察者隔离）: %r", fn, exc_info=True)
                     removed += 1
                 else:
                     kept.append(e)
@@ -718,6 +740,7 @@ class KnowledgeGraph:
                                f"{src or '*'}->{dst or '*'}[{relation or '*'}]",
                                {"src": src, "dst": dst, "relation": relation,
                                 "count": removed})
+                self._epoch += 1             # O6：结构纪元递增
             return removed
 
     def get_edge(self, src: str, dst: str, relation: str = None):
@@ -812,7 +835,8 @@ class KnowledgeGraph:
                 try:
                     fn(old_id, new_id)
                 except Exception:
-                    pass
+                    logger.debug("[Graph] 节点重命名回调失败（观察者隔离）: %r", fn, exc_info=True)
+            self._epoch += 1                 # O6：结构纪元递增
             return True
 
     # ---- Evolution Log 集成 ----
@@ -851,16 +875,47 @@ class KnowledgeGraph:
                     label=_d.get("label"), relation=_d.get("relation"),
                     weight=round(float(_d.get("weight", 0) or 0), 3))
         except Exception:
-            pass
+            logger.debug("[Graph] 演化观测写入失败（fas_log 故障不阻断"
+                         "图操作）", exc_info=True)
 
     # ---- 序列化 ----
 
     def to_dict(self) -> dict:
+        # P0-2（2026-11-29 性能审计）：持锁仅取**引用快照**（O(N) 引用拷贝，
+        # 实测 ~50ms@94k 节点），dict 构建移出全局锁。此前 to_dict 全程持锁
+        # （94k/194k 规模 1-3s），保存/HTTP 图接口/扩散在 kg._lock 上互斥排队。
+        # 并发一致性：CPython 属性读原子；快照转换期间的单字段演化可容忍
+        # （保存=瞬时附近的切面，下一次保存即收敛）；"旧快照覆盖新快照"
+        # 由单写线程 + 请求合并保证，不依赖此锁。
         with self._lock:
-            return {
-                "nodes": [n.to_dict() for n in self.nodes.values()],
-                "edges": [e.to_dict() for e in self.edges]
-            }
+            node_refs = list(self.nodes.values())
+            edge_refs = list(self.edges)
+        return {
+            "nodes": [n.to_dict() for n in node_refs],
+            "edges": [e.to_dict() for e in edge_refs]
+        }
+
+    @staticmethod
+    def _head_looks_ok(path: str):
+        """文件头嗅探（保险 v2 的损坏初筛）：前 2KB 必须像本格式的 JSON。
+        返回 (ok, err)。深层损坏不在此检出——由下次 load 的
+        JSONDecodeError → _load_failed 拦截，语义与旧实现一致。"""
+        try:
+            with open(path, "rb") as f:
+                head = f.read(2048)
+        except OSError as e:
+            return False, f"读取失败: {e}"
+        if not head.strip():
+            return False, "文件为空"
+        try:
+            text = head.decode("utf-8", errors="replace").lstrip()
+        except Exception as e:                 # noqa: BLE001
+            return False, f"解码失败: {e}"
+        if not text.startswith("{"):
+            return False, "非 JSON 对象开头"
+        if '"nodes"' not in text:
+            return False, "头部无 nodes 字段（截断/覆写垃圾？）"
+        return True, ""
 
     def save(self, path: str):
         # PERS-01 三重守卫(2/3)：load 失败(文件损坏 JSONDecodeError)的
@@ -872,41 +927,38 @@ class KnowledgeGraph:
                 f"拒绝以空图覆写 {os.path.basename(path)}——请先人工修复源文件。")
             return False
         data = self.to_dict()
-        # ── 意外缩小保险（这行不是装饰，是事故教训）──
-        # 2026-09-13 我用 `kg = KnowledgeGraph(); kg.load(p)` 写了个迁移脚本——
-        # 而 load 是 **classmethod**（返回新实例），那句等于没加载；随后 save()
-        # 把内存里的空图原子替换进了运行时图谱。实测损失 894 节点 / 2136 边
-        # → 162 节点（那一周的对话记忆全没了，只能从 9/6 备份恢复到 541 节点）。
-        # 原子写只保证"不写坏"，不保证"不写空"。所以覆写一个明显更大的旧文件前，
-        # 先把它留一份带时间戳的副本（不阻断保存，但损失可回收）。
-        try:
-            if os.path.exists(path):
-                with open(path, "r", encoding="utf-8") as f:
-                    old = json.load(f)
-                old_n = len(old.get("nodes", []) or [])
-                new_n = len(data.get("nodes", []) or [])
-                if old_n >= 50 and new_n < old_n * 0.5:
-                    backup = f"{path}.bak.shrink_{now_str().replace(':', '').replace(' ', '_').replace('/', '')}"
-                    shutil.copy2(path, backup)
-                    logger.warning(
-                        f"[图谱] 本次保存节点数 {new_n} 远小于原文件 {old_n}——"
-                        f"已留副本 {os.path.basename(backup)}（若这是误操作，可从该副本恢复）")
-        except Exception as e:
-            # PERS-01 三重守卫(3/3)：旧文件读不出(损坏/半写/被并发改写)——
-            # 缩小平拿不到旧基数时不能只 debug 跳过；源文件损坏时必须拒绝保存
-            # (它是唯一旧数据，空图覆写=事故)，先留副本再退出。
-            try:
-                if os.path.exists(path):
-                    bak = f"{path}.bak.unreadable_{now_str().replace(':', '').replace(' ', '_').replace('/', '')}"
+        new_n = len(data.get("nodes") or [])
+        # ── 意外缩小保险 v2（P0-2 重写，2026-11-29 性能审计）──
+        # 事故教训不变（2026-09-13：classmethod 误用致空图覆写 894→162 节点），
+        # 但实现从"每次保存完整 json.load 旧文件"（185MB → 每次 +1.7s 与
+        # ~500MB 峰值内存，纯为数一个节点数）改为：
+        #   1) 基数基线 self._file_nodes_baseline：load 成功时记录旧文件基数，
+        #      每次成功保存后更新——文件基数由此实例权威持有（端口守卫保证
+        #      单写者，脚本类工具各自留 bak）；
+        #   2) 文件头嗅探 _head_looks_corrupt：读前 2KB 验证 JSON 外观，
+        #      检出截断/覆写垃圾；深层损坏由下次 load 的 _load_failed 标记
+        #      拦截（PERS-01 三重守卫(1/3)不变）。语义不回退，成本归零。
+        if os.path.exists(path):
+            head_ok, head_err = self._head_looks_ok(path)
+            if not head_ok:
+                bak = f"{path}.bak.unreadable_{now_str().replace(':', '').replace(' ', '_').replace('/', '')}"
+                try:
                     shutil.copy2(path, bak)
                     logger.warning(
-                        f"[图谱] 缩小平读不出旧文件({e})，已留副本 "
+                        f"[图谱] 旧文件头部异常({head_err})，已留副本 "
                         f"{os.path.basename(bak)}；**本次保存已拒绝**——"
-                        f"源文件损坏时绝不允许空图/半图覆写，请人工处理。")
+                        f"源文件疑似损坏时绝不允许覆写，请人工处理。")
                     return False
-            except OSError:
-                pass
-            logger.warning(f"[图谱] 缩小平检查跳过: {e}")
+                except OSError:
+                    logger.warning(f"[图谱] 头部异常且副本创建失败，拒绝保存: {head_err}")
+                    return False
+        old_n = int(getattr(self, "_file_nodes_baseline", 0) or 0)
+        if old_n >= 50 and new_n < old_n * 0.5:
+            backup = f"{path}.bak.shrink_{now_str().replace(':', '').replace(' ', '_').replace('/', '')}"
+            shutil.copy2(path, backup)
+            logger.warning(
+                f"[图谱] 本次保存节点数 {new_n} 远小于基线 {old_n}——"
+                f"已留副本 {os.path.basename(backup)}（若这是误操作，可从该副本恢复）")
         # 原子替换：temp 文件与目标同目录（Windows 上同卷 os.replace 才是
         # 原子操作），flush+fsync 后 rename——写一半崩溃不会留下损坏 JSON
         d = os.path.dirname(os.path.abspath(path))
@@ -915,11 +967,16 @@ class KnowledgeGraph:
             prefix="." + os.path.basename(path) + ".tmp", dir=d)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump(data, f, ensure_ascii=False, indent=2)
+                # P5.34 性能修复：去掉 indent=2——1.5 万节点的缩进序列化
+                # 是保存尖峰（实测 3-10s/次）的大头；紧凑格式文件缩小 60%+、
+                # dump 快 2-3 倍。文件只被 load() 机器读，缩进无人消费。
+                json.dump(data, f, ensure_ascii=False,
+                          separators=(",", ":"))
                 f.flush()
                 os.fsync(f.fileno())
             os.replace(tmp, path)
             tmp = None
+            self._file_nodes_baseline = new_n   # 基线随成功保存推进（保险 v2）
         finally:
             if tmp is not None and os.path.exists(tmp):
                 try:
@@ -942,6 +999,7 @@ class KnowledgeGraph:
             for ed in data.get("edges", []):
                 kg.edges.append(Edge.from_dict(ed))
             kg.rebuild_indexes()
+            kg._file_nodes_baseline = len(kg.nodes)   # 保险 v2：记录旧文件基数
         except json.JSONDecodeError as e:
             # 💡 关键修改：如果文件存在但格式错误，打印警告并返回空实例
             # 这样至少不会覆盖掉旧文件，或者让用户知道文件坏了

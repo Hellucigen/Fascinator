@@ -45,6 +45,15 @@ def mk(search=None):
     cfg = dict(DEFAULT_CONFIG) if isinstance(DEFAULT_CONFIG, dict) else {}
     cfg["living_loop_max_activities_open"] = 1
     cfg["living_loop_daily_web_budget"] = 60
+    # 2026-11-15 P5 后活动版图隔离：本文件测任务环/承诺/watchdog 机制。
+    # digest 等常驻批会在空环境真拉网络 feed（违反测试纪律§二.3）且
+    # 依赖网络可达性——测试必须确定性。
+    for _k in ("activity_digest", "activity_n2", "activity_wiki",
+               "activity_track", "activity_sediment",
+               "activity_cross_relate", "activity_intake"):
+        cfg[_k] = False
+    cfg["activity_forum_feeds"] = []   # browse 欲望源也闭（安静判定面）
+    cfg["activity_sts2"] = False       # 不许在测试里真开游戏（boot 实锤）
     eng = DiffusionEngine(kg, cfg)
     ctx = {"config": cfg, "kg": kg, "engine": eng, "curiosity": None,
            "drive": None, "busy": lambda: False, "gaps": [],

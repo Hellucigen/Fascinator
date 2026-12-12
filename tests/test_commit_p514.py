@@ -155,9 +155,11 @@ check("7e S2b 新作用点随激活点亮",
       ro_solo.get("soft_center") is True
       and ro_solo.get("remember_closeness") is True
       and ro_solo.get("low_pressure_inquiry") is True)
+# 窗口从 2500 放宽到 6000：_express 前段注释/材料准备增长后旧窗口
+# 划不到开关所在行，断言的是"在函数前部门控"而非精确字符偏移。
 check("7d 材料开关在 _express 门控（读数本身不承担开关语义）",
       "stance_material_enabled" in
-      cc_src.rsplit("def _express", 1)[1][:2500])
+      cc_src.rsplit("def _express", 1)[1][:6000])
 
 # 材料组织：render_cognitive_state 立场热 vs 冷
 kg.add_node(Node(id="水豚", weight=0.5, label="declarative-semantic",
@@ -224,6 +226,12 @@ host_build = types.SimpleNamespace(kg=kg, config={})
 host_build._GOAL_NAT = CC.ContinuousCognition._GOAL_NAT
 host_build._stance_readout = host._stance_readout
 host_build._STANCE_IDS = host._STANCE_IDS
+# 2026-11-15 生产 build_proactive_user 尾部接 epistemic_annotate（认识论
+# 标注）。桩双开关全关 → 原样透传（fail-open 语义），不干扰本组断言。
+host_build.cfg = {"epistemic_inject_enabled": False,
+                  "epistemic_shadow_enabled": False}
+host_build.epistemic_annotate = types.MethodType(
+    CC.ContinuousCognition.epistemic_annotate, host_build)
 _user_txt = build_user = CC.ContinuousCognition.build_proactive_user(
     host_build, ci_fake, "【我此刻心里有什么】\n- 水豚 激活0.9",
     raw_dialog=None, scene=("空闲随想", "随想定调"))

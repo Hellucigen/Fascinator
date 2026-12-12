@@ -22,14 +22,22 @@ logging.getLogger("faiss.loader").setLevel(logging.WARNING)
 
 
 def _resolve_local_model_path() -> str:
-    """Resolve BGE model path: E:/Models > env var > HuggingFace fallback."""
-    central = "E:/Models/bge-small-zh-v1.5"
-    if os.path.isdir(central):
+    """Resolve BGE model path: E:/Models > env var > HuggingFace fallback.
+
+    P5.34 升级：bge-small-zh → bge-base-zh-v1.5（768 维，检索区分度显著
+    更高）。bge-base 在场则优先；不在时回退 bge-small（旧索引随之失效，
+    refresh 检测 dim 不匹配会自动全量重建——不静默错配）。"""
+    central = "E:/Models/bge-base-zh-v1.5"
+    if os.path.isdir(central) and any(os.path.exists(os.path.join(
+            central, w)) for w in ("model.safetensors", "pytorch_model.bin")):
         return os.path.abspath(central)
+    legacy = "E:/Models/bge-small-zh-v1.5"
+    if os.path.isdir(legacy):
+        return os.path.abspath(legacy)
     env_path = os.environ.get("BGE_MODEL_PATH")
     if env_path and os.path.isdir(env_path):
         return os.path.abspath(env_path)
-    return "BAAI/bge-small-zh-v1.5"
+    return "BAAI/bge-base-zh-v1.5"
 
 def _resolve_embedding_device() -> str:
     """嵌入推理设备：config.embedding_device = auto | cpu | cuda。
@@ -133,6 +141,14 @@ class EmbeddingProvider:
     def encode_single(self, text: str) -> np.ndarray:
         return self.encode([text])[0]
 
+    # P5.34②：bge v1.5 官方检索用法——查询侧加指令前缀（s2p 场景），
+    # 节点文本（passage 侧）不加。一行提升短查询的检索区分度。
+    RETRIEVAL_QUERY_INSTRUCTION = "为这个句子生成表示以用于检索相关文章："
+
+    def encode_query(self, query: str) -> np.ndarray:
+        """检索查询专用编码（带 bge v1.5 官方指令前缀）。"""
+        return self.encode([self.RETRIEVAL_QUERY_INSTRUCTION + query])[0]
+
     def encode_batched(self, texts, batch=None, yield_s=None, threads=None):
         """大批量编码的分批+限流版（2026-10-28）。一次性 encode 数万条会
         让 torch 吃满全部核心数分钟——正是"电脑时不时卡一下"的主发作。
@@ -197,10 +213,20 @@ class EmbeddingManager:
         self._ids_by_nid: dict = {}             # node_id → [faiss id, ...]
         self._next_id: int = 0                  # 单调递增 id 分配器
         self._node_sig: dict = {}               # node_id → 内容签名（仅稳定属性）
+        self._epistemic: dict = {}              # ABR-2: node_id → 认识论状态
         self._pending: list[str] = []           # 待增量索引的节点 id（图写入侧登记）
         self._dirty: bool = False               # 有未落盘变更
         self._last_save: float = 0.0            # 上次写盘时刻（合并写盘用）
         self._lock = threading.RLock()
+        # P0-3（2026-11-29 性能审计）：落盘后台化——
+        #   · _disk_dirty：有待落盘变更（writer 唤醒条件）
+        #   · _mut_epoch：索引结构变更计数（快照一致性判定）
+        #   · _writer_thread：懒启动的后台写盘线程；CC tick 从此只做
+        #     O(1) 标脏，faiss.write_index（862MB，~3-5s）全部在其上执行
+        self._disk_dirty: bool = False
+        self._mut_epoch: int = 0
+        self._writer_cv = threading.Condition()
+        self._writer_thread: threading.Thread = None
 
         os.makedirs(self.cache_dir, exist_ok=True)
         self._load_cache()
@@ -298,6 +324,7 @@ class EmbeddingManager:
             self._next_id = int(len(texts))
             self._pending.clear()
             self._dirty = True
+            self._mut_epoch += 1
             self._save_cache(force=True)
 
         logger.info("[Embedding] 索引构建完成: %d 条目, %d 唯一节点",
@@ -316,7 +343,7 @@ class EmbeddingManager:
         with self._lock:
             if self.index is None or self.index.ntotal == 0:
                 return []
-            vec = self.provider.encode_single(query).astype(np.float32).reshape(1, -1)
+            vec = self.provider.encode_query(query).astype(np.float32).reshape(1, -1)  # P5.34②：查询带检索指令
             n_probe = min(top_k * 3, self.index.ntotal)   # 多取些以补被删的坑
             distances, ids = self.index.search(vec, n_probe)
 
@@ -330,6 +357,10 @@ class EmbeddingManager:
                     continue
                 sim = float(dist)
                 if sim < min_similarity or nid in seen:
+                    continue
+                # ABR-2：superseded（已被修正的假设）不再进入语义召回——
+                # 认知影响力撤销的召回层传导（历史保留在图中可追溯）
+                if self._epistemic.get(nid) == "superseded":
                     continue
                 seen.add(nid)
                 results.append({"node_id": nid, "similarity": round(sim, 4)})
@@ -371,6 +402,13 @@ class EmbeddingManager:
         fresh = {}
         for n in nodes_snapshot:
             try:
+                # P5.34③ 补丁（启动漂移误判根修）：引擎零件节点整族无文本
+                # （_node_texts 已过滤）——它们既不该进索引、更不该在对齐
+                # 比对里被算作"新增"：旧写法把 4502 个零件计入 added →
+                # 漂移 40%>35% → 每次启动必然全量重建 46 分钟（11-09 11:22 实锤）。
+                _texts, _ids = self._node_texts(n)
+                if not _texts:
+                    continue
                 fresh[str(getattr(n, "id", n))] = (n, self._node_content_sig(n))
             except Exception:
                 continue
@@ -408,6 +446,14 @@ class EmbeddingManager:
                 for nid in gone:
                     self._remove_nid_locked(nid)
                 self._dirty = True
+                self._mut_epoch += 1
+                # ABR-2：对齐全量刷新认识论状态表（含未变化节点——
+                # superseded 过滤在召回侧按此表判定）
+                for nid in graph.nodes:
+                    _gn = graph.nodes.get(nid)
+                    if _gn is not None:
+                        self._epistemic[nid] = str(
+                            (_gn.extra_attrs or {}).get("epistemic") or "")
             done = self._sync_nodes(added + changed)
             logger.info("[Embedding] 增量对齐: 摘除%d / 重做%d（新增%d 变更%d）"
                         "，缓存直接复用", len(gone), done, len(added), len(changed))
@@ -464,8 +510,18 @@ class EmbeddingManager:
         """节点 → (文本列表, 对应 node_id 列表)。
 
         只有**稳定描述性**属性参与编码（见 _is_stable_descriptive）：
-        volatile 机器字段进向量既稀释语义又让内容签名永远对不上。"""
+        volatile 机器字段进向量既稀释语义又让内容签名永远对不上。
+        P5.34③：**引擎零件节点整族跳过**（is_content_scaffold 单一真源
+        ——按键编译产物 按下W/W键、执行留痕 搜索记录_N、时间桶等）。
+        它们作为语义词条只会污染检索（游戏时 top_k 一半被按键流水占掉），
+        事件细节由时间轴承载，不进指纹字典。"""
+        from graph_model import is_cognitive_visible as _visible
         nid = getattr(node, "id", str(node))
+        # P5.34③：引擎零件（procedural 按键流水/infrastructure/disposition）
+        # 与调制镜像不进指纹字典——单一真源复用 is_cognitive_visible。
+        # （按键节点 label=procedural：内容缺席；事件细节由时间轴承载。）
+        if not _visible(node):
+            return [], []
         texts = [EmbeddingManager._build_node_text(node)]
         ids = [nid]
         extra = getattr(node, "extra_attrs", {}) or {}
@@ -551,13 +607,18 @@ class EmbeddingManager:
                 self._next_id += k
                 chunk = _np.ascontiguousarray(vecs[off:off + k], dtype=_np.float32)
                 self.index.add_with_ids(
-                    chunk, _np.array(ids, dtype=_np.int64))
+                    chunk, _np.array(ids, dtype=np.int64))
                 off += k
                 self._ids_by_nid[nid] = ids
                 for i in ids:
                     self._nid_by_id[i] = nid
                 self._node_sig[nid] = self._texts_sig(ts)
+                # ABR-2：记录认识论状态——superseded 节点在召回侧过滤
+                self._epistemic[nid] = str(
+                    (getattr(n, "extra_attrs", {}) or {}).get("epistemic")
+                    or "")
             self._dirty = True
+            self._mut_epoch += 1
         return len(items)
 
     def add_node(self, node):
@@ -581,8 +642,9 @@ class EmbeddingManager:
             if self.index is None or str(node_id) not in self._ids_by_nid:
                 return
             removed = self._remove_nid_locked(str(node_id))
+            self._epistemic.pop(str(node_id), None)   # ABR-2 同步清理
         if removed:
-            self._save_cache()
+            self._mark_disk_dirty()
             logger.info("[Embedding] 摘除节点: %s（%d 向量，无重建）",
                         node_id, removed)
 
@@ -594,29 +656,90 @@ class EmbeddingManager:
     # 下次启动逐节点签名对齐自动补齐，可接受）。
 
     def _save_cache(self, force: bool = False):
-        import time as _t
+        """P0-3 重构（2026-11-29 性能审计）：
+        · force=True → 同步快照写（全量构建收尾/退出冲洗，原语义保留）
+        · force=False → O(1) 标脏 + 唤醒后台 writer（懒启动）。CC tick
+          调用方（flush_pending/add_node/remove_node）从此**永不等写盘**；
+          节流（embedding_cache_min_interval_s）由 writer 实现为
+          推迟而非丢弃，写盘期间新脏位折叠为下一次。
+        并发一致性修复：旧实现在无锁状态下 write_index（并发 add_with_ids
+        可产出损坏文件）。现在快照在锁内 clone（~0.5s@862MB memcpy），
+        元数据映射与快照同批取出，序列化在锁外完成。"""
         if self.index is None:
             return
+        if force:
+            self._write_cache_snapshot_now()
+        else:
+            self._mark_disk_dirty()
+
+    # ── 后台写盘（P0-3）───────────────────────────────────
+
+    def _mark_disk_dirty(self):
+        with self._writer_cv:
+            self._disk_dirty = True
+            self._writer_cv.notify()
+        if self._writer_thread is None:
+            self._writer_thread = threading.Thread(
+                target=self._cache_writer_loop, daemon=True,
+                name="emb-cache-writer")
+            self._writer_thread.start()
+        with self._writer_cv:
+            self._writer_cv.notify()
+
+    def flush_wait(self):
+        """退出冲洗：强制同步落盘一次（atexit 用）。"""
+        if self.index is not None:
+            self._write_cache_snapshot_now()
+
+    def _cache_writer_loop(self):
+        import time as _t
         min_iv = float(_emb_cfg("embedding_cache_min_interval_s", 120))
-        if not force and self._last_save and _t.time() - self._last_save < min_iv:
-            return                      # 脏位仍在 _dirty，稍后合并落
+        while True:
+            with self._writer_cv:
+                while not self._disk_dirty:
+                    self._writer_cv.wait()
+                # 标记已消费（后续新增脏位会重新置位并 notify）
+            # 节流：推迟而非丢弃（期间到达的脏位折叠进本轮）
+            while self._last_save and \
+                    (gap := min_iv - (_t.time() - self._last_save)) > 0:
+                _t.sleep(min(gap, 1.0))
+            self._write_cache_snapshot_now()
+
+    def _write_cache_snapshot_now(self):
+        """锁内 clone 快照 + 锁外序列化（tmp + 原子替换）。"""
+        import time as _t
+        import faiss
         try:
-            import faiss
-            faiss.write_index(
-                self.index, os.path.join(self.cache_dir, "faiss.index"))
-            meta = {"version": 2,
-                    "next_id": self._next_id,
-                    "total": int(self.index.ntotal),
-                    "node2ids": {k: v for k, v in self._ids_by_nid.items()},
-                    "node_sig": self._node_sig}
+            with self._lock:
+                if self.index is None:
+                    return
+                if not self._dirty and self._last_save:
+                    return                  # 自上次落盘无变更
+                snap = faiss.clone_index(self.index)
+                meta = {"version": 2,
+                        "next_id": self._next_id,
+                        "total": int(snap.ntotal),
+                        "node2ids": dict(self._ids_by_nid),
+                        "node_sig": dict(self._node_sig)}
+                snap_epoch = self._mut_epoch
+                snap_ntotal = int(snap.ntotal)
+                snap_nnodes = len(self._ids_by_nid)
+            idx_path = os.path.join(self.cache_dir, "faiss.index")
+            tmp_idx = idx_path + ".tmp"
+            faiss.write_index(snap, tmp_idx)
+            os.replace(tmp_idx, idx_path)   # tmp+原子替换（崩溃安全：旧文件不被半写覆盖）
+            del snap
             tmp = os.path.join(self.cache_dir, "index_meta.json.tmp")
             with open(tmp, "w", encoding="utf-8") as f:
                 json.dump(meta, f, ensure_ascii=False)
             os.replace(tmp, os.path.join(self.cache_dir, "index_meta.json"))
             self._last_save = _t.time()
-            self._dirty = False
+            with self._lock:
+                # 快照后又有结构变更 → 保持脏位，writer 下一轮再落
+                self._dirty = (self._mut_epoch != snap_epoch)
+                self._disk_dirty = self._dirty
             logger.info("[Embedding] 缓存已保存: %d 向量 / %d 节点",
-                        int(self.index.ntotal), len(self._ids_by_nid))
+                        snap_ntotal, snap_nnodes)
         except Exception as e:
             logger.warning(f"[Embedding] 缓存保存失败: {e}")
 

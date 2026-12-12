@@ -14,6 +14,7 @@ _root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, _root)
 from sts2_sim import world as W                    # noqa: E402
 from sts2_sim import brain as B                    # noqa: E402
+from sts2_sim import knowledge_graph as KG        # noqa: E402  # 2026-11-04 补：下文 KG.update_response_weights 此前无定义
 
 EXP_PATH = os.path.join(_root, "sts2_sim", "exp_stats.json")
 MAX_STEPS = 600
@@ -61,8 +62,10 @@ def play_one(seed, exp, graph=False, shared_graph=None,
         # 随局销毁——扩散决策版永远新手）。shared_graph 传入则复用。
         kg, engine = shared_graph if shared_graph else _make_graph()
     brain = B.Brain(experience=exp, kg=kg, engine=engine)
-    brain.max_hp = run.d["player_hp"]
+    # 2026-11-04 修：原顺序先读 run.d 再建 run ⇒ UnboundLocalError，
+    # 该驱动器任何一局都跑不到第一步。
     run = W.Run(seed=seed)
+    brain.max_hp = run.d["player_hp"]
     last_battle = None
     plays = []
     steps = 0

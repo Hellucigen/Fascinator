@@ -77,7 +77,14 @@ def fresh_env(drive=None, cur=None, gaps=False, busy=False,
                       "living_min_reeval_gap_s": 90,
                       "living_loop_max_activities_open": 1,
            "activity_forum_feeds": [],  # 旧场景纯净：论坛语义由 continuity B 组专测
-                      "living_loop_max_web_per_activity": 6},
+                      "living_loop_max_web_per_activity": 6,
+                      # 2026-11-15 P5 后活动版图隔离：本文件测驱动→欲望
+                      # 分档传导；常驻生活/治理批有专属套件，默认全关。
+                      "activity_digest": False, "activity_n2": False,
+                      "activity_wiki": False, "activity_track": False,
+                      "activity_sediment": False,
+                      "activity_cross_relate": False,
+                      "activity_intake": False},
            "kg": kg, "engine": eng,
            "curiosity": cur or FakeCur(),
            "drive": drive, "busy": lambda: busy, "has_gaps": gaps,

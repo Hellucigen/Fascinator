@@ -78,6 +78,8 @@ class QQChannel:
         self._typing_until = 0.0
         self._typing_log_ts = 0.0
         self._lock = threading.Lock()
+        # 动作执行器（懒加载，见 send_action）：默认 None=动作层完全离线
+        self._executor = None
         self.stats = {"events_in": 0, "accepted": 0, "sent": 0,
                       "rejected_whitelist": 0, "rejected_disabled": 0,
                       "rejected_dup": 0, "send_failed": 0}
@@ -245,6 +247,26 @@ class QQChannel:
             self.stats["send_failed"] += 1
             self.last_error = str(e)[:120]
             return {"ok": False, "detail": f"OneBot 不可达: {str(e)[:80]}"}
+
+    def send_action(self, action_id: str, params: dict = None) -> dict:
+        """QQ 动作统一出口（发图/戳一戳/点赞/状态等，见 actions/qq_actions.py）。
+
+        每个动作 = 一个能力图谱节点；本方法只是执行器入口，不含任何动作语义。
+        三层闸门（qq_enabled → qq_actions_enabled → qq_actions_allow）任一未开
+        即 blocked，零网络零副作用；关闭态与从未接入逐字节等价（账本可证伪）。
+        执行器懒加载：动作层不用时零导入成本。"""
+        if not self._enabled():
+            return {"status": "blocked", "action": action_id,
+                    "reason": "channel_disabled", "side_effects": 0}
+        if self._executor is None:
+            try:
+                from actions.qq_actions import QQActionExecutor
+                self._executor = QQActionExecutor(self._cfg)
+            except Exception as e:                              # noqa: BLE001
+                self.last_error = f"动作执行器不可用: {e}"[:120]
+                return {"status": "blocked", "action": action_id,
+                        "reason": "executor_unavailable", "side_effects": 0}
+        return self._executor.execute(action_id, params)
 
     def state(self) -> dict:
         return {"enabled": self._enabled(), "available": self.available(),

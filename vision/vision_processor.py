@@ -50,11 +50,20 @@ class VisionProcessor:
         self._enabled = False
         self._lock = threading.RLock()
 
-        # 子模块
-        self.detector = ObjectDetector(backend=detector_backend)
-        self.embedder = ObjectEmbedder(model_name=embedder_model)
-        self.faiss = VisionFAISSIndex(dim=self.embedder.dim, cache_dir=os.path.join(cache_dir, "faiss"))
-        self.memory = ObjectMemory(cache_dir=os.path.join(cache_dir, "memory"))
+        # O12（2026-11-29 性能审计）：子模块惰性构造。旧实现启动即构造
+        # ObjectDetector（backend=auto → import torch/sam2）与 ObjectEmbedder
+        # （embedder.dim 触发 SigLIP→DINOv2(torch.hub)→CLIP→ResNet 链尝试
+        # 加载）——vision_enabled=False 只挡处理路径，不挡启动期的模型
+        # 加载与显存常驻。改为首次真正访问时构造（懒属性，接口兼容）。
+        self._detector = None
+        self._detector_backend = detector_backend
+        self._embedder = None
+        self._embedder_model = embedder_model
+        self._faiss = None
+        self._faiss_dir = os.path.join(cache_dir, "faiss")
+        self._memory = None
+        self._memory_dir = os.path.join(cache_dir, "memory")
+        self._cache_dir = cache_dir
 
         # 图谱桥接（延迟绑定）
         self.kg = kg
@@ -66,6 +75,31 @@ class VisionProcessor:
         self._last_result = None
 
         os.makedirs(cache_dir, exist_ok=True)
+
+    @property
+    def detector(self) -> ObjectDetector:
+        if self._detector is None:
+            self._detector = ObjectDetector(backend=self._detector_backend)
+        return self._detector
+
+    @property
+    def embedder(self) -> ObjectEmbedder:
+        if self._embedder is None:
+            self._embedder = ObjectEmbedder(model_name=self._embedder_model)
+        return self._embedder
+
+    @property
+    def faiss(self) -> VisionFAISSIndex:
+        if self._faiss is None:
+            self._faiss = VisionFAISSIndex(
+                dim=self.embedder.dim, cache_dir=self._faiss_dir)
+        return self._faiss
+
+    @property
+    def memory(self) -> ObjectMemory:
+        if self._memory is None:
+            self._memory = ObjectMemory(cache_dir=self._memory_dir)
+        return self._memory
 
         logger.info(f"[VisionProcessor] 初始化完成 "
                     f"(detector={self.detector.backend}, embedding_dim={self.embedder.dim})")

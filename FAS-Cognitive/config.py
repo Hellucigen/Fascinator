@@ -475,7 +475,14 @@ DEFAULT_CONFIG = {
     # 生产回答 prompt。此前认知状态块被 answer_question 的形参短路永不
     # 渲染（论文证据全部来自渲染注解的 harness）——本键接通二者。
     # False = 整块跳过 = 精确回滚到审计前形态。
+    # P5.22 模型单点：qwen 系实际模型名（nlp 三处消费本键）。
+    # 默认=历史值 qwen-flash（2026-10-29 曾因 qwen3.8-flash 思维链漏入
+    # 正文切走，见 llm_provider:552 注释）；切换在 overlay，回滚删键即回。
+    "qwen_model": "qwen-flash",
     "nlp_render_cognitive_context": True,
+    # P5.21 统一材料：纯话语短输入走 L2 全材料管线，L1 快路径仅留给
+    # 动作证据在场的先行动后回复。False=恢复旧 L1 分流（精确回滚）。
+    "l1_unified_material": True,
 
     # Ollama 本地后端开关：true 才启用 ollama_backend.py（平时不可见）
     "enable_ollama": False,
@@ -570,7 +577,11 @@ DEFAULT_CONFIG = {
         "目标": "cognitive_relation", "子目标": "cognitive_relation", "意图": "cognitive_relation",
         "驱动": "cognitive_relation", "信念": "cognitive_relation", "偏好": "cognitive_relation",
         "价值观": "cognitive_relation", "推断": "cognitive_relation", "记得": "cognitive_relation",
-        "注意": "cognitive_relation", "未知": "cognitive_relation", "产生": "cognitive_relation",
+        # 注：`产生` 不在此行登记——它在下方「MC 世界语义」段登记为
+        # causal_relation（该段有专门注释说明"产生=行动-世界机制知识"）。
+        # 同一 dict 里重复登记会让后者静默覆盖前者，pyflakes 报
+        # `dictionary key '产生' repeated with different values`。
+        "注意": "cognitive_relation", "未知": "cognitive_relation",
         "先验": "cognitive_relation", "激活": "cognitive_relation", "处于": "cognitive_relation",
         "当前状态": "cognitive_relation", "状态项": "cognitive_relation", "状态": "cognitive_relation",
         "当前活动": "cognitive_relation", "当前目标": "cognitive_relation", "认知焦点": "cognitive_relation",
@@ -628,6 +639,20 @@ DEFAULT_CONFIG = {
         "需要工具": "procedural_relation", "服务于": "cognitive_relation",
         "受保护": "social_relation", "针对": "semantic_relation",
         "不兼容": "semantic_relation", "敌对": "semantic_relation",
+        # ── 世界事实关系（知识生长 M2，2026-11-21）──
+        # 新闻/百科/对话里高频出现的主谓宾谓词。此前词表表达不了（任职于/
+        # 收购/发布…全部被兜底压平成"关联"或干脆没有抽取通道），黄仁勋—
+        # 英伟达案例实锤：人物节点建了、任职关系永远缺位。语义类别一律
+        # semantic_relation（forward 传播，知识动力学）；主张等级（来源声称/
+        # 用户转述/已核实）由边的 extra_attrs.claim 表达，不占关系词。
+        "任职于": "semantic_relation",   # 人 → 组织（黄仁勋 任职于 英伟达）
+        "担任": "semantic_relation",     # 人 → 职位（黄仁勋 担任 CEO）
+        "创办": "semantic_relation",     # 人 → 组织
+        "收购": "semantic_relation",     # 组织 → 组织
+        "发布": "semantic_relation",     # 主体 → 产品/作品（英伟达 发布 RTX 5090）
+        "辞职": "semantic_relation",     # 人 → 组织（主张级，claim=source_claim）
+        "合作": "semantic_relation",     # 组织/人 ↔ 组织/人
+        "竞争": "semantic_relation",     # 组织 ↔ 组织（对称语义）
         # ── 程序关系（能力/执行）──
         "执行": "procedural_relation", "能": "procedural_relation", "能力": "procedural_relation",
         "擅长": "procedural_relation", "正在学习": "procedural_relation", "需要": "procedural_relation",
@@ -680,7 +705,10 @@ DEFAULT_CONFIG = {
         "易产生": "导致", "可能发展为": "导致", "引发需求": "导致",
         "强化": "导致", "满足": "导致", "扩展场景": "相关", "有时需要": "需要",
         "想要成为": "目标", "探索目标": "目标", "主要威胁": "相关",
-        "攻击对象": "作用于", "交换": "对话", "发布": "对话", "韵律": "相关",
+        "攻击对象": "作用于", "交换": "对话", "韵律": "相关",
+        # （2026-11-21 知识生长审计修复："发布"→"对话" 的旧映射是误配——
+        # "英伟达 发布 RTX 5090" 会落成社交对话边。发布 已升为规范词，
+        # canonical 检查优先，该同义条目成死键，删除防误读。）
         "沸腾于": "导致", "排出": "导致", "输入输出": "相关",
         "并列需求": "需要", "在学习": "正在学习", "关注": "注意",
         "影响": "影响",
@@ -718,6 +746,21 @@ DEFAULT_CONFIG = {
         # 传播安全性在副本实测有界（graph_verify_expansion V2b）。
         "关联": "bidirectional",
         "别名": "bidirectional",
+        # 知识生长 M2（2026-11-21）：合作/竞争 语义对称（A 和 B 合作 = B 和
+        # A 合作），单向会漏掉一半传播方向。事实类新词（任职于/收购/发布/
+        # 创办/担任）同样双向——事实是**命题**不是因果流：任一端点被提及
+        # （"NVIDIA 显卡"→英伟达），另一端（黄仁勋）都该被召回。M6 评估
+        # B 场景 2/20 的根因即 forward-only 从宾语端断路（辞职类事件动词
+        # 已事件化不再作关系边，无此问题）。
+        "任职于": "bidirectional",
+        "担任": "bidirectional",
+        "创办": "bidirectional",
+        "收购": "bidirectional",
+        "发布": "bidirectional",
+        "合作": "bidirectional",
+        "竞争": "bidirectional",
+        # 同一（M2 事件归并标记）：dup 事件 → 代表事件 的等身标记，对称语义
+        "同一": "bidirectional",
     },
 
     # label → graph_space 推断表（graph_migration 使用；app.py bootstrap 使用）
@@ -2214,4 +2257,74 @@ DEFAULT_CONFIG = {
         "suppress_gap_anchor": False, # C20e 蓝图①附件：涉及 边兼指 缺口:用途({obj})
         "flip_cooldown_s": 0,         # 极性翻转冷却（0=关；v1 语义=最新一次结算定权）
     },
+    # ======================================================================
+    # 补登记段（2026-11-04 审计实锤：21 个键被生产代码读取，却从未进过本表）
+    # ======================================================================
+    # 症状：`PUT /api/config` 走 config_store.apply_updates，第 109 行
+    # `if k not in config: rejected[k] = "unknown_key"` —— 只认本表里已有的键。
+    # 于是下面这些开关**永远写不进去**：调用方以为改成功了，实际一直停在
+    # 代码里的 `.get(k, 默认值)`。最狠的两例是 skill_plugins_enabled（技能插件
+    # 整条链每次直接 return []）和 self_reading_dirs（"自己读书"活动恒判定未配置）。
+    # 这里登记的默认值与各模块内置默认**逐字相同**，所以补登记本身不改变任何
+    # 运行时行为，只是让它们从"名义可配、实际不可配"变成真可配。
+    # 若要改默认语义，请单独提交，勿混在补登记里。
+    # ----------------------------------------------------------------------
+    # 具身 / 世界（app.py:2006 提示词占位、2463 通道路由、activities.py:2072）
+    "minecraft_user_name": "",             # MC 用户名；空=提示词里回落 "<USER>"
+    "channel_minecraft_chat": True,        # MC 聊天镜像通道总开关
+    "sts2_api": "http://127.0.0.1:8080",   # sts2 桥地址
+    "activity_sts2": True,                 # sts2 活动是否可选
+    # 生活活动开关（activities.py，ctx["config"] 就是本表）
+    "activity_review": True,               # 复盘活动
+    "activity_tidy": True,                 # 整理活动
+    "activity_music_volume": 0.4,          # 本地放音音量 0~1
+    "self_reading_dirs": [],               # 自读目录白名单；空=该活动恒休眠
+    # QQ 通道（app.py:8479 鉴权、FAS-Cognitive/qq_channel.py 全模块；默认全关=零外呼）
+    "qq_enabled": False,                   # 总开关；false 时事件丢弃/取件恒空/拒发
+    "qq_token": "",                        # /api/qq/events 鉴权 token；空=不校验
+    "qq_onebot_url": "",                   # OneBot v11 侧地址
+    "qq_friends": [],                      # 发送白名单（QQ 号，int/str 皆可）
+    "qq_owner_uin": 0,                     # 主人 QQ 号；0=未设置
+    "qq_default_target": 0,                # 未指定收件人时的默认目标
+    # QQ 动作层（actions/qq_actions.py；发图/戳一戳/点赞/状态等，2026-11-09 框架期）
+    # 三层闸门后两层：默认全关=执行器一律 blocked，零网络零副作用。
+    # 风控警告：封存养号期内不得开启，重开前先补各动作频率限制。
+    "qq_actions_enabled": False,           # 动作层总开关
+    "qq_actions_allow": [],                # 动作白名单（action_id 列表，见 QQ_ACTIONS）；空=全拒
+    "qq_action_cooldown_overrides": {},    # 每动作冷却覆盖（秒）；默认值在 QQ_ACTIONS[*]["cooldown_s"]
+    "qq_upload_max_mb": 100,               # upload_file 本地文件大小上限（MB）
+    # 认知侧旋钮（app.py:5169、570）
+    "inter_decay_floor": 0.5,              # 交互后衰减下限
+    "commitment_evidence_extraction": False,  # 承诺证据抽取（默认关，实验性）
+    # 子系统（plugin_loader.py:69、expression_feedback.py:52、prediction_baseline.py:26）
+    "skill_plugins_enabled": False,        # data/skill_plugins/ 下插件总开关；false=不加载
+    "expression_feedback": {               # 表达反馈缺省参数（原 expression_feedback._DEFAULTS）
+        "anchor_activation": 0.4,
+        "response_min_delta": 0.15,
+        "emotion_min_activation": 0.30,
+        "valence_reject": -0.5,
+        "valence_amuse": 0.5,
+    },
+    "prediction_baseline": {               # 认知焦点流预测误差基线
+        "enabled": True,
+        "focus_n": 8,
+        "keep_stale": 0.4,
+    },
+    "disease_care_pack": {},               # 病中关怀节点表；空=用模块内 DEFAULT_NODES
+    # 语音（voice_io.py:388；空=用系统默认搜索路径）
+    "voice_tts_dll_dirs": [],
+    # ── 祝福：通用社交意图（birthday_blessing.py；2026-11-23）──
+    # 生日只是默认场合之一；blessing_occasions 可加任意日期场合。
+    # 全局回滚=PUT /api/config {"blessing_enabled": false}，即时生效。
+    "blessing_enabled": True,
+    # 主人生日（MM-DD）；空=关闭该场合。隐私敏感请改 overlay 或置空。
+    "user_birthday": "12-10",
+    # 其它日期场合：{"MM-DD": "场合名"}，如 {"01-01":"元旦"," Anniversary":"纪念日"}。
+    # 命中时与生日走同一条 celebrate 意图链；每场合每年一次。
+    "blessing_occasions": {},
+    # 祝福意图激活强度（需过 express_threshold ~0.62）。
+    "blessing_activation": 1.0,
+    # 兼容旧键（老配置/老测试照常工作；新键优先）。
+    "birthday_blessing_enabled": True,
+    "birthday_blessing_activation": 1.0,
 }

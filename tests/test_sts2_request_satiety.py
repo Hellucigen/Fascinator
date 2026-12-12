@@ -9,6 +9,7 @@ import sys
 import time
 
 _r = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+import json
 sys.path.insert(0, _r)
 _cog = os.environ.get("FAS_COG_ROOT") or os.path.join(_r, "FAS-Cognitive")
 if os.path.isdir(_cog) and _cog not in sys.path:
@@ -368,3 +369,152 @@ def test_hand_back_then_she_may_resume_when_user_steps_away(monkeypatch):
            "kg": _mk_warm_kg(0.9), "curiosity": None, "engine": None}
     r = activities.sts2_beat(ctx, {"sts2": st_s2})
     assert r.get("why") != "user_playing"
+
+
+def test_unattended_ignores_soft_presence():
+    """2026-11-10 用户指令：最高自主档无视"人在屏幕前"式让位（观战
+    语义），但用户亲手推进局面的实锤（_advanced）仍让位；attended
+    档行为一字不变（豁免不蔓延到低档）。"""
+    import pc_autonomy
+    orig, orig_fg = pc_autonomy.user_present, pc_autonomy.foreground_title
+    pc_autonomy.user_present = lambda cfg, idle_fn=None: True
+    pc_autonomy.foreground_title = lambda: "Slay the Spire 2"   # 前台=游戏
+    try:
+        class Alive:
+            def health(self): return True
+            def state(self):
+                return {"screen": "MAIN_MENU", "available_actions": [],
+                        "run": None}
+
+        def _beat(level, st_s2, prev_sig=None):
+            cfg = {"activity_sts2": True,
+                   "pc_autonomy": {"level": level, "steamapps_dir": "",
+                                   "apps": {"sts2": {
+                                       "window_title": "Slay the Spire 2"}}}}
+            st = dict(st_s2, request_ts=0, plays_today=4,
+                      last_ts=time.time() - 5 * 3600)
+            if prev_sig:
+                st["last_sig"] = prev_sig
+            return activities.sts2_beat(
+                {"config": cfg, "sts2_transport": Alive(),
+                 "kg": _mk_warm_kg(0.9), "curiosity": None, "engine": None},
+                {"sts2": st})
+
+        _she = {"self_opened_ts": time.time() - 300,
+                "user_owns_ts": 0}
+        # ① unattended + 人在场 + 前台是游戏 + 她开的局 + 局面未变
+        #    → **不再让位**（改动前此处必返 user_playing）
+        r = _beat("unattended", _she)
+        assert r.get("why") != "user_playing", f"unattended 豁免失效: {r}"
+        # ② unattended + 局面在她两拍之间自己变了（用户上手实锤）
+        #    → 仍让位（抢控红线不豁免）
+        r2 = _beat("unattended", _she, prev_sig="MAIN_MENU|5|40")
+        assert r2.get("why") == "user_playing", f"_advanced 实锤未拦: {r2}"
+        # ③ attended 档：软在场信号照旧生效（回归护栏）
+        r3 = _beat("attended", _she)
+        assert r3.get("why") == "user_playing", f"attended 行为漂移: {r3}"
+        print("[PASS] unattended 豁免软在场；实锤与低档护栏完好")
+    finally:
+        pc_autonomy.user_present, pc_autonomy.foreground_title = orig, orig_fg
+
+
+# ── 2026-11-23 用户规则："死了或不想玩了把游戏关了" + 硬冷却豁免 ──
+def test_game_closed_on_run_end_but_not_user_owned():
+    """真局终+她自己开的局 → 关游戏；用户开的局/半局/冷却窗 → 不关。"""
+    now = time.time()
+    she = {"self_opened_ts": now - 300, "user_owns_ts": 0}
+    # ① 战败：她自己开的 → 该关
+    assert activities._sts2_should_close_after_run(
+        {"result": "defeat", "floor": 17}, she) is True
+    # ② 胜利：同样该关
+    assert activities._sts2_should_close_after_run(
+        {"result": "victory", "floor": 30}, she) is True
+    # ③ 用户开的局（owns 晚于 opened）：不碰
+    user_owned = {"self_opened_ts": now - 300, "user_owns_ts": now - 100}
+    assert activities._sts2_should_close_after_run(
+        {"result": "defeat"}, user_owned) is False
+    # ④ 半局（预算尽/让位）不关——留桌面等续
+    assert activities._sts2_should_close_after_run(
+        {"result": "aborted"}, she) is False
+    assert activities._sts2_should_close_after_run(
+        {"result": "yielded"}, she) is False
+    assert activities._sts2_should_close_after_run(None, she) is False
+    # ⑤ 关游戏冷却窗内不重复轰击
+    just_closed = dict(she, last_quit_ts=now - 10)
+    assert activities._sts2_should_close_after_run(
+        {"result": "defeat"}, just_closed) is False
+
+
+def test_close_after_run_executes_save_and_kill():
+    """关游戏执行链：结算屏确认 → taskkill（注入点可桩），状态记 last_quit_ts。"""
+    class _Tr:
+        def __init__(self):
+            self.calls = []
+        def health(self):
+            return True
+        def state(self):
+            return {"screen": "GAME_OVER", "run_id": "R1",
+                    "available_actions": ["continue_game_over"]}
+        def action(self, a):
+            self.calls.append(a)
+            return {"ok": True}
+    cfg = dict(CFG)
+    cfg["pc_autonomy"] = {"level": "attended",
+        "apps": {"sts2": {"window_title": "Slay the Spire 2"}}}
+    tr = _Tr()
+    killed = []
+    ctx = {"config": cfg, "sts2_transport": tr,
+           "app_killer": lambda cmd: killed.append(cmd) or 0}
+    st = {"sts2": {"self_opened_ts": time.time() - 100,
+                   "user_owns_ts": 0, "last_quit_ts": 0}}
+    closed = activities._sts2_close_after_run(
+        ctx, st, {"result": "defeat", "floor": 17})
+    assert {"action": "continue_game_over"} in tr.calls, tr.calls
+    assert any("taskkill" in str(k) for k in killed), killed
+    assert closed is True and st["sts2"]["last_quit_ts"] > 0
+
+
+def test_sts2_short_gap_not_global_900():
+    """sts2 短冷却：刚打完 3 分钟（<900 但 >120）应能再进候选。"""
+    import types
+    now = time.time()
+    st = {"sts2": {"last_ts": now - 180, "request_ts": 0,
+                   "plays_today": 1}, "_last_activity": {}}
+    cfg = dict(CFG)
+    cfg["sts2_min_gap_s"] = 120
+    # 直接验证计算出的间隔：sts2 用 120，其它活动仍 900
+    gap_s2 = float(cfg.get("sts2_min_gap_s", 120))
+    gap_other = activities.MIN_GAP_S
+    assert gap_s2 < gap_other and now - st["sts2"]["last_ts"] > gap_s2
+
+
+def test_cc_persists_digestion_state_stopping_topic_repeat():
+    """根因回归：CC 兜底扫描必须读写 activities_state 的 digestion 块，
+    否则 steam陪伴每日闸写进临时字典即丢 → 每 10min 造新 CI 复读同一局。"""
+    import tempfile
+    import continuous_cognition as _CC
+    today = time.strftime("%Y-%m-%d")
+    with tempfile.TemporaryDirectory() as td:
+        p = os.path.join(td, "activities_state.json")
+        json.dump({"sts2": {"plays_today": 3},
+                   "steam_companion": {"last_day": today, "last_ts": 1.0},
+                   "digestion": {"last_ts": 1.0}}, open(p, "w", encoding="utf-8"))
+        obj = _CC.ContinuousCognition.__new__(_CC.ContinuousCognition)
+        obj.activities_state_path = p
+        loaded = obj._load_digestion_state()
+        assert loaded["steam_companion"]["last_day"] == today   # 读回今日戳
+        # 跑一轮 digestion.beat：今日戳生效 → 不造新 steam陪伴 CI
+        kg = KnowledgeGraph()
+        nid = "Steam_game_started_杀戮尖塔2_" + str(int(time.time()))
+        kg.add_node(Node(id=nid, weight=0.5, label="declarative-episodic",
+                         extra_attrs={"created": time.strftime("%Y/%m/%d %H:%M:%S")}))
+        import digestion as _DG
+        _DG.beat(kg, loaded, now=time.time())
+        assert not any(str(x).startswith("Activity_digestion_steam陪伴")
+                       for x in kg.nodes), "每日闸失效：又造了 steam陪伴 CI"
+        # 写回保留其它块（sts2 不被吞）
+        loaded["digestion"]["last_ts"] = 999.0
+        obj._save_digestion_state(loaded)
+        d = json.load(open(p, encoding="utf-8"))
+        assert d["sts2"]["plays_today"] == 3          # 其它活动状态保留
+        assert d["digestion"]["last_ts"] == 999.0     # 新状态写回

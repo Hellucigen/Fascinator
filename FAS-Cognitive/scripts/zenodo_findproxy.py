@@ -30,7 +30,6 @@ for port in alive:
         r = opener.open(urllib.request.Request(
             "https://zenodo.org/api/deposit/depositions/23196280",
             headers={"Authorization": "Bearer " + TOKEN}), timeout=20)
-        d = json.loads(r.read().decode()) if False else None
         print("PROXY OK ->", px, "(zenodo reachable)")
         good.append(px)
     except Exception as e:
