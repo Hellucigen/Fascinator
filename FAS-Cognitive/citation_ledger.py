@@ -213,8 +213,12 @@ def collect_items(kg, life_lines=None, chat_rows=None, recent_n=3):
                     continue
                 _occ = str(ea.get("occasion") or "场合")
                 _dtxt = str(ea.get("date_text") or _date)
-                items.append(("user_fact",
-                              "用户%s：%s（用户配置登记）" % (_occ, _dtxt), None))
+                _rel_note = str(ea.get("time_relation_note") or "")
+                _fact_line = "用户%s：%s（用户配置登记" % (_occ, _dtxt)
+                if _rel_note:
+                    _fact_line += "；" + _rel_note
+                _fact_line += "）"
+                items.append(("user_fact", _fact_line, None))
     # 类别交错混排（2026-11-11 整合修复）：收集顺序里 life_lines(≤6)+
     # obs(≤2)+evt(≤3) 排在体验/用户消息之前，build_ledger 取前 8 时
     # **体验与用户消息常被整体挤出**（E 清单单一化——全是行为行/屏幕行，

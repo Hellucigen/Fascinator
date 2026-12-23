@@ -898,7 +898,15 @@ def _readable_digest(raw, limit=160):
         if any(k in seg for k in _boiler):
             return False
         zh = len(_re.findall(r"[\u4e00-\u9fff]", seg))
-        return zh / max(1, len(seg)) >= 0.45
+        if zh / max(1, len(seg)) >= 0.45:
+            return True
+        # 2026-12-16：完整英文人话句放行（修复 12-10 中文门槛把英文正文滤空）。
+        # 拉丁字母为主 + 词数≥6 + 句末标点；_code/_boiler 已在上方先挡。
+        latin = len(_re.findall(r"[A-Za-z]", seg))
+        words = _re.findall(r"[A-Za-z][A-Za-z'-]*", seg)
+        return (latin / max(1, len(seg)) >= 0.55
+                and len(words) >= 6
+                and bool(_re.search(r"[.!?][\s\"')\]]?$", seg)))
 
     parts = _re.split(r"(?<=[。！？!?；;\n])", s)
     good = [p.strip() for p in parts if _is_human(p.strip())]
@@ -1907,6 +1915,14 @@ def _note_experience(ctx, text, kind, value="low", concept="",
         try:
             from time_chain import anchor_episode
             anchor_episode(kg, nid)   # 情景时间链：时段边随后被迁到时点上
+        except Exception:
+            pass
+        # 2026-12-16 第一组：情景记忆图化（索引锚点 + 属性→值 + 地点 + 序列）
+        # 纯增量、失败不影响主流程，放在时间链之后、落盘之前。
+        try:
+            from episode_graph import decorate_experience
+            decorate_experience(kg, nid, kind=kind, text=str(text or ""),
+                                value=value, source_refs=_refs)
         except Exception:
             pass
         if ctx.get("save_fn"):

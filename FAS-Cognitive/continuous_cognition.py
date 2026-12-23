@@ -275,6 +275,10 @@ class ContinuousCognition:
         self.buffer = buffer
         self.config = config
         self.chat_log = chat_log
+        # 第五项完整闭环：重播巩固回调（写图+晋升）。注入式——认知核不
+        # 依赖 app/语言层；未注入时重播只计数、不巩固（测试默认即此态）。
+        # 契约：fn(experience) -> None，由 app 侧装配 _auto_consolidate。
+        self._consolidate_fn = None
         # O6（2026-11-29 性能审计）：图结构派生集合缓存（kg._epoch 失效）。
         # 旧实现每脉冲 7-10 次独立 O(N) 全图扫描、每 tick 1 次——生产实测
         # cc_pulse P50=0.07s 的主体。静态集合（INFRA/emotion 候选/intention
@@ -930,6 +934,31 @@ class ContinuousCognition:
             "social_relevance": round(social_relevance, 3),
             "emotion_present": emotion_present,
             "top_activation": round(top_act, 3)}
+
+        # 2026-12-16 第一组第5项（完整闭环）：重播记牢——焦点稳定
+        # (continuity 高)时，用**当前焦点前沿的全部节点**回溯 buffer 经历：
+        # 至少 min_overlap 个节点同时被点亮才算"整幕被重放"（单看"用户"
+        # 等枢纽会全量误触发）。达标的经历交给注入的巩固回调写图+晋升。
+        # 低频节流（每 24 拍一次）；回调未注入时退化为纯计数（零副作用）。
+        if (continuity >= 0.5 and self._pulse_seq % 24 == 0
+                and getattr(self, "buffer", None) is not None):
+            try:
+                # 焦点前沿取 topk（basis_pool 是筛选后的 basis，可能很小）
+                _frontier_ids = [n.id for n in (
+                    self.engine.get_topk(k=12)[0]
+                    if hasattr(self.engine, "get_topk") else basis_pool)]
+                _ready = self.buffer.note_replay(
+                    _frontier_ids, min_overlap=2, return_ready=True)
+                _cf = getattr(self, "_consolidate_fn", None)
+                if _ready and callable(_cf):
+                    # 每轮至多巩固 3 条，避免重播风暴一次灌爆图谱
+                    for _exp in _ready[:3]:
+                        try:
+                            _cf(_exp)
+                        except Exception:
+                            logger.debug("[CC] 单条重播巩固失败", exc_info=True)
+            except Exception:
+                logger.debug("[CC] 重播计数跳过", exc_info=True)
 
         # ── focus → 候选意图 kinds（affinity 数据表；kind 开放可扩展）──
         # 分享冲动的新信号（2026-10-15 用户指正："不能只聊有关我的"）：
@@ -2497,11 +2526,16 @@ class ContinuousCognition:
         判不了（节点缺失/无戳）一律当新——宁可漏拦不误杀。"""
         ea = ci.extra_attrs or {}
         basis = [str(b) for b in (ea.get("basis") or [])]
+        # 2026-12-16 复读根修②：身份枢纽（用户/Haru/Self/Fascinator）不是
+        # "新料"——它永远没有 last_shared_ts，混进 basis 会让"没戳=新料"
+        # 逃逸门恒开。四连复读的 CI basis 全含"用户"枢纽，这正是主因之一。
+        # _core_basis 早已排除枢纽，此处与 _is_duplicate_recent 同步补齐。
+        hubs = globals().get("_IDENTITY_HUBS", frozenset())
         basis = [b for b in basis
-                 if not b.startswith(("话语_", "回答记录"))]
+                 if not b.startswith(("话语_", "回答记录")) and b not in hubs]
         if not basis:
-            # 过滤后为空 = 念头全部建立在用户话语上——那不是她经历过
-            # 的事，没有"新料"可言 → 不可说（2026-11-18 复读实修语义）。
+            # 过滤后为空 = 念头全部建立在用户话语/身份枢纽上——那不是她
+            # 经历过的事，没有"新料"可言 → 不可说（2026-11-18 复读实修语义）。
             return False
         with self.kg._lock:
             for b in basis:
@@ -2509,6 +2543,19 @@ class ContinuousCognition:
                 if n is None:
                     return True                   # 查不到→当新，放行
                 na = n.extra_attrs or {}
+                # 2026-12-16 复读根修②：衍生节点（陪伴 CI / SocialSeed）自身
+                # 从不盖戳——戳盖在它的 source_act 源事项上。自身无戳时穿透
+                # 到源事项判"这块料讲过没有"，否则同一件事换个 CI 形态就骗过
+                # 逃逸门。保守：自身有戳就按自身走，不改变原语义。
+                # 防御：最小宿主/旧测试桩（SimpleNamespace）无 _matter_source
+                # 时跳过穿透，行为与改动前逐字一致。
+                _resolve = getattr(self, "_matter_source", None)
+                if not na.get("last_shared_ts") and callable(_resolve):
+                    src = _resolve(b)
+                    if src != str(b):
+                        _sn = self.kg.nodes.get(src)
+                        if _sn is not None:
+                            n, na = _sn, (_sn.extra_attrs or {})
                 # 浏览经历（activity_browse）不单独充当"新证据"：再搜一遍
                 # 同一主题会造个 born>now 的新 browse 节点，恰好骗过反刍逃逸
                 # 阀（2026-10-29 特斯拉绕过实修）。真·新东西另有概念/事件/
@@ -2551,6 +2598,56 @@ class ContinuousCognition:
         if not a or not b:
             return 0.0
         return len(a & b) / max(1, len(a | b))
+
+    def _matter_source(self, b):
+        """源事项归约（2026-12-16）：把衍生节点（陪伴 CI / SocialSeed /
+        活动摘要）穿透一层到它记录的 source_act，让同一件事的多种 CI 形态
+        收敛。没有 source_act 或源不在图里则原样返回。仅在持 kg 锁时调用。"""
+        s = str(b)
+        n = self.kg.nodes.get(s)
+        if n is None:
+            return s
+        hubs = globals().get("_IDENTITY_HUBS", frozenset())
+        sa = str((n.extra_attrs or {}).get("source_act") or "")
+        if sa and sa not in hubs and not sa.startswith(("话语_", "回答记录")) \
+                and sa in self.kg.nodes:
+            return sa
+        return s
+
+    def _matter_fingerprint(self, basis):
+        """事项指纹（2026-12-16 复读根修）：把一条念头归约到"它讲的是哪件事"。
+
+        与 _core_basis 的区别：core 只去枢纽/痕迹，保留完整节点 id；本指纹
+        再剥掉 id 尾的时间戳（Steam_game_started_1797335968960 →
+        Steam_game_started），让同一事项被不同路径造出的多个 CI（Steam 陪伴
+        / SocialSeed / 活动摘要）收敛到同一个锚。判重用地址重合而非文案相似
+        ——"Steam 离线了/帕鲁玩上了/快通关了/你快通关了"措辞全不同，余弦和
+        字面 Jaccard 都漏，但事项锚相同。
+
+        排除：身份枢纽（用户/Haru…）、用户话语、内部痕迹（思考_/表达_…）、
+        纯时间/时段节点。判不了（空）返回 frozenset()，调用方据此跳过。
+        """
+        import re as _re
+        hubs = globals().get("_IDENTITY_HUBS", frozenset())
+        out = set()
+        with self.kg._lock:
+            for b in (basis or []):
+                s = str(b)
+                if not s or s in hubs:
+                    continue
+                if s.startswith(("话语_", "回答记录")):
+                    continue
+                # 先把衍生节点（陪伴 CI / SocialSeed）穿透到它的源事项，再剥
+                # 时间戳。否则同一件事的陪伴 CI(basis=Steam节点) 与基于它的
+                # SocialSeed(basis=陪伴CI) 会落在两个不同的锚上，抓不住复读。
+                s = self._matter_source(s)
+                n = self.kg.nodes.get(s)
+                if n is not None and is_internal_trace(n):
+                    continue
+                anchor = _re.sub(r"_?\d{10,}$", "", s)
+                if anchor:
+                    out.add(anchor)
+        return frozenset(out)
 
     def _revisit_reason(self, ci, now: float) -> str:
         """旧情景记忆的"有理由重访"判据（2026-11-25）。
@@ -2998,10 +3095,21 @@ class ContinuousCognition:
         cur_core = self._core_basis(ea.get("basis") or [])
         sim_max = float(self.cfg.get("semantic_repeat_sim", 0.86))
         cb_max = float(self.cfg.get("semantic_corebasis_sim", 0.6))
+        # 事项指纹路（2026-12-16 复读根修①）：同一件事被不同路径造出多个
+        # CI，文案全不同（"Steam离线了"/"帕鲁玩上了"/"快通关了"）→ 余弦不
+        # 达标、core 全用不同节点 id→Jaccard=0。事项锚剥掉时间戳后收敛到
+        # 同一址，才是"是不是同一件事"的正确判据。阈值取 0.5（一个共享
+        # 事项锚即命中，保守：宁漏不误杀，真新料已被上面逃逸门放行）。
+        mm_max = float(self.cfg.get("semantic_matter_sim", 0.5))
         win = float(self.cfg.get("spoken_ring_window_s", 3600))
+        # 防御：最小宿主/旧测试桩无 _matter_fingerprint 时事项路关闭，
+        # 余弦与 core-basis 两路行为与改动前逐字一致。
+        _mf = getattr(self, "_matter_fingerprint", None)
+        cur_matter = _mf(ea.get("basis") or []) if callable(_mf) else frozenset()
         vec = self._embed_text(text)
         best = 0.0
         best_cb = 0.0
+        best_mm = 0.0
         for item in self._spoken_ring:
             if now - float(item.get("ts") or 0.0) > win:
                 continue
@@ -3013,11 +3121,18 @@ class ContinuousCognition:
             cb = self._jaccard(cur_core, item.get("core") or set())
             if cb > best_cb:
                 best_cb = cb
+            im = item.get("matter")
+            if cur_matter and im:
+                mm = self._jaccard(cur_matter, frozenset(im))
+                if mm > best_mm:
+                    best_mm = mm
         # core-basis 命中需要"确有核心概念"（空 core 不算复写，避免误杀 boilerplate）
         if best >= sim_max:
             return best
         if cur_core and best_cb >= cb_max:
             return best_cb
+        if cur_matter and best_mm >= mm_max:
+            return best_mm
         return None
 
     def _is_duplicate_recent(self, ci, now: float, window_s: float) -> bool:
@@ -3045,8 +3160,11 @@ class ContinuousCognition:
         # 22:45 的"嗯，玩一会"在 00:28 主动复读——听者的话永远不该是
         # 她开口的理由。三处判定统一排除话语/回答记录节点——那是"她
         # 听到过"，不是"她经历过"。）
+        # 2026-12-16 复读根修②：同 _has_new_evidence——排除身份枢纽，
+        # 否则 basis 恒含"用户"（无戳）→ all_told 永远 False→判不出复读。
+        hubs = globals().get("_IDENTITY_HUBS", frozenset())
         basis = [b for b in basis
-                 if not b.startswith(("话语_", "回答记录"))]
+                 if not b.startswith(("话语_", "回答记录")) and b not in hubs]
         if not goal or not basis:
             return False
         bset = set(basis)
@@ -3075,7 +3193,13 @@ class ContinuousCognition:
                 if str(na.get("last_shared_goal") or "") != goal:
                     all_told = False              # 上次是别的交流目的讲它
                     break
-                sb = set(str(x) for x in (na.get("last_shared_basis") or []))
+                # 2026-12-16：盖戳时 last_shared_basis 记的是全 basis（含
+                # 身份枢纽），判定时 bset 已过滤枢纽——两侧口径必须一致，
+                # 否则 {"用户","Self","特斯拉"} vs {"特斯拉"} 重叠 1/3<0.5
+                # 会把同一材料的重生误判为新配方而放行。
+                sb = set(str(x) for x in (na.get("last_shared_basis") or [])
+                         if str(x) not in hubs
+                         and not str(x).startswith(("话语_", "回答记录")))
                 if sb and len(sb & bset) / max(len(sb | bset), 1) < 0.5:
                     all_told = False              # 同一块料，不同配方
                     break
@@ -4591,8 +4715,13 @@ class ContinuousCognition:
                                 "status": "unknown", "source": "user_config",
                                 "time": "", "phase": ""})
                 else:
-                    out.append({"text": "用户的%s是 %s（%s，用户配置登记的客观事实）" % (
-                        _occ, _dtxt or _date, _date),
+                    _rel_note = str(ea.get("time_relation_note") or "")
+                    _fact_text = "用户的%s是 %s（%s，用户配置登记的客观事实" % (
+                        _occ, _dtxt or _date, _date)
+                    if _rel_note:
+                        _fact_text += "；" + _rel_note
+                    _fact_text += "）"
+                    out.append({"text": _fact_text,
                         "subject": "user", "category": "user_fact",
                         "status": "known_true", "source": "user_config",
                         "time": "", "phase": ""})
@@ -6067,6 +6196,11 @@ class ContinuousCognition:
                     # 不能算 delivered（用户可见的 QQ 侧没收到）。主通道
                     # 结果保留在 result 里；各通道实况随回执落账与日志。
                     _mq = (ea.get("delivery_mirrors") or {}).get("qq") or {}
+                    # 2026-12-16 复读根修③：去重账按"用户是否真的看到"盖，
+                    # 不按主通道 say 成败。QQ 主动镜像 ok=true 即用户可见——
+                    # 日志实证四连复读全是 success=false 但 mirrors.qq.ok=true，
+                    # 旧逻辑因此从不盖 last_shared_ts，去重账全空。
+                    _user_saw = bool(success) or bool(_mq.get("ok"))
                     if _mq and not _mq.get("ok"):
                         success = False
                         result = dict(result or {})
@@ -6090,9 +6224,12 @@ class ContinuousCognition:
                                 or "bridge" in d["reason"].lower()):
                             d["status"] = "pending_retry"
                             d["retry_after"] = time.time() + 15.0
-                    else:
-                        # 送达成功才盖"讲过了"戳（2026-10-24：盖戳点从生成
-                        # 移到送达——失败投递不得污染材料的新鲜度）
+                    if _user_saw:
+                        # 用户可见即盖"讲过了"戳（2026-12-16 复读根修：
+                        # 原为 else（仅 success 真），但 QQ 主动镜像 ok=true
+                        # 时主通道 say 仍可能失败 → success=false → 戳从不盖，
+                        # 去重账全空。改为"任一送达用户的通道到了就盖"，
+                        # status/success 记账仍按主通道诚实保留）。
                         self._stamp_shared(n, time.time())
                         # 有理由重访的旧事：记重访戳，喂下次的间隔/次数闸
                         if str(ea.get("act_type") or "") == "revisit_interest":
@@ -6180,6 +6317,16 @@ class ContinuousCognition:
                             "sent_at": (time.time() if success else None),
                         },
                     }
+                    # 2026-12-16 复读根修④：主动表达此前从不入语义去重环——
+                    # _ring_data 定义了却从未赋值，仅 note_spoken 的被动回复
+                    # 进环。这里在锁内收纯数据，锁外算 core/事项指纹再入环，
+                    # 让主动表达之间也能互相判重（四连复读的第三道缺口）。
+                    _ring_data = {
+                        "ts": time.time(),
+                        "text": str(ea.get("expressed_text") or ""),
+                        "basis": list(ea.get("basis") or []),
+                        "goal": str(ea.get("reply_goal") or ""),
+                    }
                     break
         if _ring_data is not None and _ring_data.get("text"):
             # 锁外编码入环（嵌入是 CPU 操作，绝不持 kg 锁做）
@@ -6187,7 +6334,10 @@ class ContinuousCognition:
             if _vec is not None:
                 self._spoken_ring.append({
                     "ts": _ring_data["ts"], "vec": _vec,
-                    "core": _ring_data["core"], "goal": _ring_data["goal"]})
+                    "core": self._core_basis(_ring_data["basis"]),
+                    "matter": self._matter_fingerprint(
+                        _ring_data["basis"]),
+                    "goal": _ring_data["goal"]})
         if hit:
             # G1：表达事件一等事实。写入失败绝不阻塞回执，也不改任何决策。
             try:

@@ -54,21 +54,38 @@ check("② 深读抓到正文 → 体验 value=medium（进发酵资格）",
 
 # ── ③ Steam 陪伴念头 ──────────────────────────────────────
 NOW = time.time()
-nid = f"Steam_game_started_Slay_the_Spire_2_{int(NOW*1000)}"
+# 真实形态（对齐 app.py 写入侧）：id 只有 kind + 时间戳，
+# 游戏名只存在于 extra_attrs.game。旧测试用带名字的理想化假 id，
+# 恰好符合读取侧的错误假设，把 bug 掩盖了整整四天。
+nid = f"Steam_game_started_{int(NOW*1000)}"
 kg.add_node(Node(id=nid, graph_space="episodic",
                  created=time.strftime("%Y/%m/%d %H:%M:%S"),
-                 extra_attrs={"type": "steam_event"}))
+                 extra_attrs={"type": "steam_event",
+                              "game": "Slay the Spire 2"}))
 r3 = None
 import digestion as _DG
 ci3 = _DG._steam_companion(kg, {"steam_companion": {}}, NOW)
-check("③a Steam 陪伴念头生成（关于他的游戏，epistemic=interpret）",
+_t3 = str((ci3.extra_attrs or {}).get("text") or "") if ci3 else ""
+check("③a 游戏名取自 extra_attrs.game（不是 id 里的时间戳）",
       ci3 is not None
       and (ci3.extra_attrs or {}).get("epistemic") == "interpret"
-      and "打开了" in str((ci3.extra_attrs or {}).get("text") or ""))
+      and "打开了" in _t3
+      and "Slay the Spire 2" in _t3
+      and str(int(NOW*1000)) not in _t3)
 r3b = _DG._steam_companion(kg, {"steam_companion": {"last_day":
                                                     time.strftime("%Y-%m-%d")}},
                             NOW)
 check("③b 每日 1 条（已盖 last_day 不重发）", r3b is None)
+# ③c 反例：缺 game 属性时绝不把 id 里的时间戳当游戏名念出
+nid_bad = f"Steam_game_started_{int(NOW*1000)+1}"
+kg.add_node(Node(id=nid_bad, graph_space="episodic",
+                 created=time.strftime("%Y/%m/%d %H:%M:%S"),
+                 extra_attrs={"type": "steam_event"}))
+ci3c = _DG._steam_companion(kg, {"steam_companion": {}}, NOW + 2)  # 错开 CI id，避免同 NOW 撞 id
+_t3c = str((ci3c.extra_attrs or {}).get("text") or "") if ci3c else ""
+check("③c 缺 game 属性时降级「游戏」，绝不念时间戳数字",
+      ci3c is not None and "游戏" in _t3c
+      and str(int(NOW*1000)+1) not in _t3c)
 
 # ── ④ digestion 资格放宽：low 长文 ────────────────────────
 kg.add_node(Node(id="激光雷达", graph_space="semantic"))

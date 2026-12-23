@@ -263,16 +263,22 @@ def _steam_companion(kg, state, now):
                     except ValueError:
                         ct = 0.0
                 if now - ct <= 24 * 3600:
-                    starts.append((ct, str(nid)))
+                    # 游戏名的唯一真实持有处是节点的 extra_attrs.game：
+                    # 写入侧（app.py）构造 id 为 Steam_{kind}_{ts}，从不含名字。
+                    # 在持有节点时一并取出，之后绝不从 id 字符串反推。
+                    ea = getattr(n, "extra_attrs", None) or {}
+                    game = str(ea.get("game") or "").strip()
+                    starts.append((ct, str(nid), game))
     except Exception:                          # noqa: BLE001
         return None
     if not starts:
         return None
     starts.sort(reverse=True)
-    latest_nid = starts[0][1]
-    # 游戏名从事件节点 id 剥出（Steam_game_started_<游戏描述>_<ts>）
-    game = latest_nid.replace("Steam_game_started_", "")
-    game = re.sub(r"_\d{10,}$", "", game) or "游戏"
+    latest = starts[0]
+    latest_nid = latest[1]
+    # 根治：直取节点属性，不再从 id 剥——id 里只有 kind + 时间戳。
+    # 缺 game 时降级为泛称「游戏」，绝不把时间戳当名字念出。
+    game = latest[2] or "游戏"
     text = (f"他今天打开了 {len(starts)} 次游戏，最新一次是「{game[:24]}」"
             f"。也不知道这一局他打得顺不顺。")
     from graph_model import Node

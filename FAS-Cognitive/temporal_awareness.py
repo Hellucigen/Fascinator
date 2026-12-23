@@ -258,8 +258,137 @@ def update_clock_state(kg, engine=None, now: datetime = None,
             except Exception as e:
                 logger.debug(f"[Time] 迁移事件写入跳过: {e}")
         logger.info(f"[Time] 时段迁移 {transition['from']}→{transition['to']}")
+    # 日期相对关系（2026-12-15）：把"今天"与生日等日期事实节点的先后写成
+    # 图上的 晚于/早于 边 + 节点上的确定注记，供表达链直接引用，杜绝心算。
+    # 跨天幂等，同一天重复调用零写入；fail-soft 不影响时钟主路。
+    try:
+        refresh_date_relations(kg, now=now)
+    except Exception:
+        pass
     return {"bucket": bucket, "day_phase": phase,
             "transition": transition, "clock": ea["time"]}
+
+
+# ── 日期相对关系（2026-12-15）─────────────────────────────────────────
+# 把"今天 vs 配置登记的日期（生日等）"的先后，从 LLM 心算下沉为图上的
+# 确定事实：① 在日期事实节点上写 time_relation_note（相对描述 + 下次日期），
+# 该属性随节点进 E 清单/回答上下文，表达链直接引用；② 在"今天"状态节点
+# 与日期事实节点之间建/刷新 晚于/早于 边（temporal_relation），扩散可携带。
+# 关键纪律：只写"事实与相对关系"，不裁决行为、不改祝福触发（beat 仍只
+# 当天命中）、不碰任何闸。跨天幂等：同一天重复调用零写入。
+_DATE_REL_NOTE_KEY = "time_relation_note"
+_DATE_REL_DAY_KEY = "time_relation_day"  # 记录上次计算所在日，跨天才重算
+
+
+def _mmdd_to_date(mmdd: str, year: int):
+    """MM-DD → 该年 date。2-29 在非闰年退回 2-28（宪法：只有相对事实，
+    不因闰年崩溃）。坏值返回 None。"""
+    import datetime as _dt
+    try:
+        parts = str(mmdd).replace("/", "-").split("-")
+        m, d = int(parts[-2]), int(parts[-1])
+        if not (1 <= m <= 12 and 1 <= d <= 31):
+            return None
+        try:
+            return _dt.date(year, m, d)
+        except ValueError:            # 2-29 on non-leap
+            return _dt.date(year, m, d - 1) if d == 29 else None
+    except Exception:
+        return None
+
+
+def _relative_date_fact(mmdd: str, today: str):
+    """纯函数：给定 MM-DD 与今天 YYYY/MM/DD，返回 (note, rel, next_mmdd)。
+    rel ∈ {'晚于','早于'}，语义=【今天 相对 该日期】；note 是可直接进证据
+    清单的确定描述。今天==该日 → rel='当天'、note 点明就是今天。"""
+    import datetime as _dt
+    parts = str(today).replace("-", "/").split("/")
+    try:
+        y, mo, da = int(parts[0]), int(parts[1]), int(parts[2])
+        t = _dt.date(y, mo, da)
+    except Exception:
+        return None
+    target = _mmdd_to_date(mmdd, y)
+    if target is None:
+        return None
+    if t == target:
+        return ("按今天 %s：就是%s当天" % (today, mmdd)), "当天", mmdd
+    if t > target:                       # 今天晚于该日期 → 今年已过
+        days = (t - target).days
+        nxt = _mmdd_to_date(mmdd, y + 1)
+        nxt_s = nxt.strftime("%m-%d") if nxt else mmdd
+        return ("按今天 %s：%s 已过去 %d 天，下次在 %d 年 %s"
+                % (today, mmdd, days, y + 1, nxt_s)), "晚于", nxt_s
+    days = (target - t).days             # 今天早于该日期 → 还没到
+    return ("按今天 %s：%s 还有 %d 天（%d 年）"
+            % (today, mmdd, days, y)), "早于", mmdd
+
+
+def refresh_date_relations(kg, now: datetime = None) -> dict:
+    """跨天幂等：扫所有 blessing_occasion 事实节点，写相对注记 + 建/刷新
+    今天↔日期 的 晚于/早于 边。now 可注入用于重放/测试。返回统计字典。"""
+    stat = {"scanned": 0, "noted": 0, "edged": 0, "skipped_same_day": 0}
+    if kg is None:
+        return stat
+    now = now or datetime.now()
+    today = now.strftime("%Y/%m/%d")
+    clock_id = STATE_NODE_ID
+    try:
+        with kg._lock:
+            facts = [n for n in kg.nodes.values()
+                     if str((n.extra_attrs or {}).get("type") or "")
+                     == "blessing_occasion"
+                     and str((n.extra_attrs or {}).get("date") or "")]
+        stat["scanned"] = len(facts)
+        has_clock = kg.get_node(clock_id) is not None
+        for n in facts:
+            ea = dict(n.extra_attrs or {})
+            mmdd = str(ea.get("date") or "")
+            # 相对结论是纯函数，每拍都算（廉价），保证下面边逻辑的 rel
+            # 一定有值——即使走"同一天跳过写注记"分支也不能缺 rel。
+            fact = _relative_date_fact(mmdd, today)
+            if fact is None:
+                continue
+            note, rel, _next = fact
+            # 同一天已算过：仅在节点缺注记时补写，否则零写入
+            if str(ea.get(_DATE_REL_DAY_KEY) or "") == today and \
+                    ea.get(_DATE_REL_NOTE_KEY):
+                stat["skipped_same_day"] += 1
+            else:
+                ea[_DATE_REL_NOTE_KEY] = note
+                ea[_DATE_REL_DAY_KEY] = today
+                with kg._lock:
+                    cur = kg.get_node(n.id)
+                    if cur is not None:
+                        cur.extra_attrs = ea
+                        cur.touch()
+                stat["noted"] += 1
+            # 边：今天 相对 日期，src 恒为"当前作息感知"、dst 恒为日期节点，
+            # forward 扩散即"从今天流向该日期"。relation 表达今天在日期之
+            # 前/之后：今天已过日期→晚于；还没到→早于；当天→不建边（由
+            # birthday_blessing.beat 独占祝福触发，本模块不裁决行为）。
+            if not has_clock or rel is None or rel == "当天":
+                continue
+            want_rel = rel                     # '晚于' or '早于'
+            src, dst = clock_id, n.id
+            with kg._lock:
+                existed = [e for e in kg.edges
+                           if e.src == src and e.dst == dst
+                           and e.relation == want_rel]
+                if existed:
+                    continue
+                # 清掉本对节点上反向的旧边（跨天换方向）
+                for e in list(kg.edges):
+                    if {e.src, e.dst} == {clock_id, n.id} and \
+                            e.relation in ("晚于", "早于"):
+                        kg.remove_edge(e.src, e.dst, e.relation)
+                kg.add_edge(Edge(src=src, dst=dst, relation=want_rel,
+                                 weight=0.4,
+                                 relation_category="temporal_relation"))
+                stat["edged"] += 1
+    except Exception as e:                        # noqa: BLE001
+        logger.debug(f"[Time] 日期相对关系刷新跳过: {e}")
+    return stat
 
 
 def circadian_facts(kg) -> dict:

@@ -921,12 +921,24 @@ def track_beat(ctx, state):
         val = "medium" if any(v == "medium" for _, _, v in done) else "low"
         _urls = [str(it.get("url") or "") for _, it, _v in done
                  if str(it.get("url") or "")][:3]
+        # 2026-12-16 主体保留（原 12-11 方案）：泛称「游戏」会把《逸剑风云决》
+        # 的延期新闻和屏幕上的杀戮尖塔2拼成"杀戮尖塔2延期"——张冠李戴。
+        # 优先取标题书名号内主体，无书名号取标题前 16 字，空则回退项目名。
+        def _track_subject(it, proj):
+            title = str(it.get("title") or "")
+            m = re.search(r"[《<]([^》>]{2,24})[》>]", title)
+            if m:
+                return m.group(1)[:24]
+            if title.strip():
+                return title.strip()[:16]
+            return str(proj)[:16]
+
         # 一拍一条汇总体验（excerpt=证据；concept=项目归属；
         # source_refs=原文 URL——表达引用时可验证出处）。
         _A._note_experience(
             ctx,
             ("跟进补读：" + "；".join(
-                "「%s」%s" % (p[:16], it["excerpt"][:70])
+                "「%s」%s" % (_track_subject(it, p), it["excerpt"][:70])
                 for p, it, _v in done))[:300],
             "activity_track", value=val, concept=done[0][0],
             source_refs=_urls)

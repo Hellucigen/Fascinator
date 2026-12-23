@@ -1774,6 +1774,10 @@ cc = ContinuousCognition(kg, engine, cog_language, buffer, config,
 # 脉冲零启动，P95 226s）。折衷：图谱变更落盘窗口 ≤30s（节流+合并），
 # 崩溃最多丢最近 30s 的图变更；换回认知心跳不再被磁盘写冻结。
 cc._save_fn = lambda: globals().get("_save") is not None and _save()
+# 第五项完整闭环（2026-12-16）：重播巩固回调注入。认知核只计数/判达标，
+# 写图+晋升在 app 侧完成（复用 _auto_consolidate，幂等）。lambda 延迟解析
+# _replay_consolidate（定义在本文件后段），保持认知核零 app 依赖。
+cc._consolidate_fn = lambda exp: _replay_consolidate(kg, buffer, exp)
 # 被动回合共用同一套经历/归因判据（P5.13）：主动可以整条弃权，回答只能
 # 逐句摘除无据句。注入式而非 import——认知核不依赖语言层，测试不注入即不启用。
 nlp.grounding_filter = cc.strip_ungrounded_sentences
@@ -3748,6 +3752,31 @@ def _auto_consolidate_curiosity_knowledge(
     return added
 
 
+def _replay_consolidate(kg_ref, buffer_ref, experience):
+    """第五项闭环：重播达标的 buffer 经历 → 草稿写图 + 晋升标记。
+
+    由 cc._consolidate_fn 在认知脉冲里调用（注入式，认知核不依赖 app）。
+    复用 _auto_consolidate_curiosity_knowledge 的幂等写图路径——已存在节点
+    只 bump/touch、已存在边只 observe，不会重复建点造边；末尾会按原文找到
+    这条经历并 promote_to_long_term，正是"离线重放巩固"的落点。
+
+    source 单列 replay_consolidate：与 curiosity/casual_qa 来源分开记账，
+    便于审计重播巩固贡献了多少节点/边。
+    """
+    draft = {
+        "nodes": [dict(n) for n in (experience.nodes or [])],
+        "edges": [dict(e) for e in (experience.edges or [])],
+        "assertion_type": experience.assertion_type,
+    }
+    try:
+        return _auto_consolidate_curiosity_knowledge(
+            kg_ref, draft, buffer_ref, experience.raw_text,
+            source="replay_consolidate")
+    except Exception:
+        logger.exception("[ReplayConsolidate] 巩固失败(已跳过)")
+        return None
+
+
 _temp_node_re = None
 
 
@@ -4565,6 +4594,351 @@ def _temporal_ground(text, kg, engine, log):
                  f"激活前 {len(hits)} 个入前沿")
 
 
+def assemble_cognitive_state_slice():
+    """组装认知状态切片——process_nlp 认知上下文的可独立调用边界。
+
+    把"心里正在想的事"的文字内容交给语言层；被问在想什么时不再空转。
+    只依赖模块级全局单例 kg / internal_state / config / cc，不引用调用方
+    的任何局部变量，因此可作为接口单独调用与测试。
+
+    said_recent 不传——回合里复述自己说过的话是自然的，"别说第二遍"
+    只属于主动表达通道。life_events 带主体，被动回合同样必须是事实
+    （"谁玩了尖塔2"答错就错在这里缺事实，2026-10-16 取证）。
+    失败返回空串，语言层降级为无认知上下文（与原内联块行为一致）。
+    """
+    try:
+        from continuous_cognition import render_cognitive_state
+        return render_cognitive_state(
+            kg, ci=None, istate=internal_state,
+            said_recent=None, budget=1600,
+            life_events=cc._life_events(),
+            include_body=not bool(config.get("grounded_voice", False)))
+    except Exception:                        # noqa: BLE001
+        return ""
+
+
+
+def _run_web_action(text, parsed, _action_intents, _action_info):
+    """网络搜索动作：触发判定(显式意图/图外概念) + 执行。
+
+    从 process_nlp 抽出（架构债物理拆分），逻辑逐字复制、行为等价。
+    """
+    _web_results = []
+    _web_query = ""
+    try:
+        import re as _re
+        # 显式命令路径：Action Intent（fast pattern/语义召回统一在 resolver）
+        _si = _action_intents.get("SEARCH")
+        _search_by_explicit = _si is not None
+        # 自主信息需求路径（非用户命令）：图外概念/技术名词 → 搜索辅助。
+        # §十七 误触发修复：显式"搜索"词被命令性门拦下时（"我不知道该不该
+        # 搜索这个东西"），本轮不得再经启发式路径补触发搜索。
+        _heuristic_ok = ("SEARCH" not in (_action_info.get("rejected") or {})
+                         and not _action_info.get("refused", {}).get("SEARCH"))
+        # §十七命令门的缺口补全（2026-10-23 实锤）："你最近没上网转转吗"
+        # 被语义层当成 SEARCH 命令（"上网转转"≈种子句"上网看看"）——
+        # 但"你…没/有没有…吗"是对习惯的疑问，不是搜索请求。执行汇聚点
+        # 统一拦：习惯问句形态出现时，显式/启发式两条路本轮都不许搜。
+        _habit_q = bool(_re.search(
+            r"^(你|您|你们)[^吗呢]{0,12}?(没|有没有|不怎么|很少)[^吗呢]{0,12}(吗|呢|？|\?)",
+            text or "")) or bool(_re.search(
+            r"(最近|这段时间|这阵子)[^吗呢]{0,10}?(没|有没有)[^吗呢]{0,10}(吗|呢)",
+            text or ""))
+        # 原则化升级（2026-10-24 实锤"你怎么不自己转转"倒装漏网）：
+        # **以"你"为主语的问句是在问她自己的事**（习惯/行为/感受/身份），
+        # 答案在她的认知与对话里，不在网上——除非句中带显式搜索动词。
+        # 取代逐句式正则打地鼠：问句 + 第二人称锚 + 无搜索动词 ⇒ 不搜。
+        _SEARCH_VERB_RE = _re.compile(
+            r"搜|搜索|查一?查|查查|百度|谷歌|google|bing|帮我查|上网查")
+        _sp_q = (parsed.get("dialogue_act") == "question"
+                 and not _SEARCH_VERB_RE.search(text or "")
+                 and bool(_re.search(
+                     r"^(你|您|你们)|你怎么|你为什么|你为啥|你是不是"
+                     r"|你有没有|你会不会|你平时", text or "")))
+        if _habit_q or _sp_q:
+            _search_by_explicit = False
+            _heuristic_ok = False
+            if _sp_q and not _habit_q:
+                logger.info(
+                    "[WebSearch] 第二人称问句（问她自己）≠搜索命令"
+                    "（§十七命令门原则化），本轮不搜")
+            else:
+                logger.info(
+                    "[WebSearch] 习惯问句≠搜索命令（§十七命令门补全），本轮不搜")
+        # A/B 修复（2026-10-23"你最近没上网转转吗"→整句剥字当查询、
+        # 召回《逃避可耻》污染回答的事故）：启发式只认**实体性图外概念**
+        # （非日常词、长度≥2），查询词=概念本身，绝不再拿整句；
+        # 回忆/追问型句子（"记得/那次/我说过"）的答案在图里，不在网上。
+        _DAILY = ("你", "我", "他", "她", "它", "我们", "你们", "他们",
+                  "最近", "现在", "刚才", "之前", "今天", "昨天", "明天",
+                  "什么", "怎么", "为什么", "哪个", "哪些", "这个", "那个",
+                  "这些", "那些", "东西", "地方", "时候", "感觉", "觉得",
+                  "知道", "记得", "告诉", "上网", "网上", "转转", "看看",
+                  "玩玩", "一般般", "还行", "可以", "好玩", "有趣", "问题",
+                  "事情", "消息", "信息", "话", "说", "呀", "啊", "呢", "吗",
+                  "乐子", "快乐", "开心", "无聊", "闲")
+        _memory_recall = bool(_re.search(
+            r"(记得|那次|上次|我说过|提过|来着|之前说)", text or ""))
+
+        def _substantive(_pid):
+            _s = str(_pid or "")
+            return (_s not in ("用户", "Fascinator") and len(_s) >= 2
+                    and not any(w in _s for w in _DAILY))
+
+        _subs = []
+        for _pn in (parsed.get("nodes") or []):
+            _pid = _pn if isinstance(_pn, str) else _pn.get("id", "")
+            if _pid and _pid not in kg.nodes and _pid not in _subs \
+                    and _substantive(_pid):
+                _subs.append(_pid)
+        _new_concepts = len(_subs)
+        if _memory_recall or _habit_q or _sp_q:
+            _new_concepts = 0   # 回忆题/习惯题/问她自己的题：答案在图里和对话里，不在网上
+        # C 修复：情绪/陈述中含图外"技术名词"（字母数字型概念，如 C2/5G）也触发
+        # 情绪表达常带事实内容（"害怕离合器"），社交路径无知识注入，
+        # 没有外部信息就只剩模型裸猜
+        _tech_unknown = False
+        if (_heuristic_ok and parsed.get("dialogue_act")
+                in ("emotion_expression", "information_statement", "opinion")
+                and not _memory_recall):
+            for _pn in (parsed.get("nodes") or []):
+                _pid = _pn if isinstance(_pn, str) else _pn.get("id", "")
+                if (_pid and _pid not in ("用户", "Fascinator")
+                        and _pid not in kg.nodes
+                        and _re.search(r"[A-Za-z0-9]", _pid)):
+                    _tech_unknown = True
+                    break
+        if _search_by_explicit or _new_concepts >= 1 or _tech_unknown:
+            if _search_by_explicit:
+                # 参数绑定已在 resolver 完成（查询清洗/指示词归一）
+                _web_query = str(_si["parameters"].get("query") or "")[:30]
+                # P4.4 搜索词品质接线（2026-11-01 实锤：查"流浪行星怎么
+                # 被发现"，resolver 只剥标点，"你去X…到了告诉我"整句当
+                # 查询 → bing 按"你"分词 → 返回《你》汉语字典/主题曲。
+                # extract_search_query 剥对话噪声、保留目标+实质限定。
+                # 提取失败/过短时回落 resolver 原查询（零行为回退）。
+                try:
+                    import comm_state as _csq
+                    _pn_ids = [
+                        (_pn if isinstance(_pn, str) else _pn.get("id", ""))
+                        for _pn in (parsed.get("nodes") or [])]
+                    _eq, _edisp = _csq.extract_search_query(
+                        text, _pn_ids, "")
+                    if len(_eq.strip()) >= 2:
+                        _web_query = _eq[:40]
+                except Exception as _eqe:
+                    logger.debug(f"[WebSearch] 查询清洗回落: {_eqe}")
+                if not _web_query.strip() and _subs:
+                    _web_query = " ".join(_subs[:2])[:30]
+            else:
+                # B：查询=未知概念本身（至多两个），不再是整句剥字
+                _web_query = " ".join(_subs[:2])[:30]
+            if len(_web_query.strip()) >= 2:
+                from actions.web_search import do_web_search
+                _web_results = do_web_search(_web_query, top_n=5)
+                with kg._lock:
+                    _ws_node = kg.get_node("网络搜索")
+                    if _ws_node:
+                        _ws_node.activation = min(5.0, _ws_node.activation + 3.0)
+                        _ws_node.touch()
+                        engine.mark_active([_ws_node.id])
+                logger.info(
+                    f"[WebSearch] 触发({'意图词' if _search_by_explicit else '图外概念'}) "
+                    f"query='{_web_query}' 命中 {len(_web_results)} 条")
+            else:
+                logger.info("[WebSearch] 启发式无实体性未知概念，本轮不搜（闲聊/回忆不触发）")
+    except Exception as _we:
+        logger.warning(f"[WebSearch] 动作失败: {_we}")
+    return _web_query, _web_results
+
+def _run_file_action(text, _action_intents):
+    """文件操作动作：触发 → LLM 抽参 → 执行 + 阅读闭环台账。
+
+    从 process_nlp 抽出（架构债物理拆分），逻辑逐字复制、行为等价。
+    """
+    _file_result = None
+    try:
+        # 文件类三个概念走 Action Intent（原触发正则已降级为概念 fast pattern；
+        # 读取/删除过去正则能命中但执行器一律拒绝、且口语变体根本不触发——
+        # 现在能理解、如实告知缺口）
+        _fi = (_action_intents.get("FILE_CREATE")
+               or _action_intents.get("FILE_READ")
+               or _action_intents.get("FILE_DELETE"))
+        if _fi is not None:
+            with kg._lock:
+                _fa_node = kg.get_node("文件操作")
+                if _fa_node:
+                    _fa_node.activation = min(5.0, _fa_node.activation + 3.0)
+                    _fa_node.touch()
+                    engine.mark_active([_fa_node.id])
+            if _fi["action"] == "FILE_DELETE":
+                _file_result = {
+                    "ok": False,
+                    "error": "暂不支持删除文件（当前文件能力支持创建/写入/读取），"
+                             "已理解你的请求",
+                    "recognized": _fi["action"]}
+                logger.info(f"[FileAction] {describe_intent(_fi)} → 能力缺口如实拒绝")
+            else:
+                # 动作识别与参数抽取解耦：文件名/内容/目录由 LLM 在**执行前**抽取
+                _spec = nlp.ask("file_action_extract", text)
+                try:
+                    if _spec.startswith("```"):
+                        _spec = "\n".join(_spec.split("\n")[1:-1])
+                    _spec = _json.loads(_spec.strip())
+                except Exception:
+                    _spec = {}
+                if _spec.get("action"):
+                    from actions.file_action import execute_file_action
+                    _file_result = execute_file_action(
+                        _spec["action"], _spec.get("name", ""),
+                        _spec.get("content", ""), _spec.get("dir", "桌面"))
+                    logger.info(f"[FileAction] 执行结果: {_file_result}")
+            # 阅读闭环（config.reader 默认关=整块跳过）：成功读取的
+            # 文本文件建立分段台账（目标/覆盖/证据绑定），不自动连读。
+            if (_file_result or {}).get("ok") and \
+                    _file_result.get("action") == "read_file" and \
+                    (config.get("reader") or {}).get("enabled"):
+                try:
+                    import reading as _rd
+                    _rc = config.get("reader") or {}
+                    _lp = _rc.get("ledger_path",
+                                  "data/reading_ledger.json")
+                    _sid = "file:" + os.path.basename(
+                        str(_file_result.get("path") or ""))
+                    _src = _rd.ReadingLedger(
+                        {"source_id": _sid, "total_units": 0,
+                         "units": []},
+                        "__scratch__").begin_source_text(
+                        _file_result.get("content") or "", _sid,
+                        uri=str(_file_result.get("path")),
+                        unit_chars=int(_rc.get("unit_chars", 900)),
+                        max_units=int(_rc.get("max_units", 200)))
+                    _rd.open_ledger(_lp, _src)
+                    _lp_probe = _rd.open_ledger(_lp)
+                    # P4 断点修复（2026-10-12）：register_gap 生产零调用
+                    # → 开书后在 hub/张力账本注册"阅读"域缺口（CuriosityDrive
+                    # 消费方本就存在，缺的只是开启方）。书名=文件名词干。
+                    try:
+                        _book = os.path.splitext(os.path.basename(
+                            str(_file_result.get("path") or _sid)))[0]
+                        _gap_id = _lp_probe.register_gap(
+                            kg, engine, _book, _rc)
+                        logger.info(f"[Reader] 阅读缺口注册: {_book} → {_gap_id}")
+                    except Exception as _gae:      # noqa: BLE001
+                        logger.debug(f"[Reader] 缺口注册失败: {_gae}")
+                    _file_result["reader"] = {
+                        "source_id": _sid,
+                        "units": _src["total_units"],
+                        "report": _lp_probe.progress_report()}
+                    logger.info(f"[Reader] 台账建立 {_sid} "
+                                f"{_src['total_units']} 单元")
+                except Exception as _re2:
+                    logger.warning(f"[Reader] 台账失败: {_re2}")
+    except Exception as _fe:
+        logger.warning(f"[FileAction] 动作失败: {_fe}")
+    return _file_result
+
+def _run_qq_action(_action_intents):
+    """QQ 动作意图：概念点亮 → 统一出口执行 → 留痕入图。
+
+    从 process_nlp 抽出（架构债物理拆分），逻辑逐字复制、行为等价。
+    """
+    _qq_result = None
+    try:
+        from actions.qq_actions import (CONCEPT_TO_ACTION as _QQ_C2A,
+                                        QQ_ACTIONS as _QQ_ACTS)
+        _q_pick = None
+        for _qc, _qa in _QQ_C2A.items():
+            _it = _action_intents.get(_qc)
+            if _it is not None:
+                _q_pick = (_qa, _it)
+                break
+        if _q_pick is not None:
+            _q_action, _q_intent = _q_pick
+            # 点亮能力节点（闸门关也点亮——"请求过"本身就是认知事件，
+            # 她需要能对"我知道但没执行"给出诚实回答）
+            with kg._lock:
+                _qn = kg.get_node(f"能力_{_QQ_ACTS[_q_action]['name']}")
+                if _qn:
+                    _qn.activation = min(5.0, _qn.activation + 3.0)
+                    _qn.touch()
+                    engine.mark_active([_qn.id])
+            _q_params = dict(_q_intent.get("parameters") or {})
+            _qq_result = qq_channel.send_action(_q_action, _q_params)
+            from actions.qq_actions import record_qq_action_trace as _qq_trace
+            _qq_trace(kg, _qq_result)
+            logger.info(f"[QQAction] {_q_action} → {_qq_result.get('status')} "
+                        f"{_qq_result.get('reason') or _qq_result.get('error') or ''}")
+    except Exception as _qqe:
+        logger.warning(f"[QQAction] 动作失败: {_qqe}")
+    return _qq_result
+
+def _run_speak_action(text, _action_intents):
+    """语音朗读动作：触发 → 回指上一条真实用户消息 → 出声。
+
+    从 process_nlp 抽出（架构债物理拆分），逻辑逐字复制、行为等价。
+    """
+    _speak_result = None
+    try:
+        _spi = _action_intents.get("SPEAK_TEXT")
+        if _spi is not None:
+            with kg._lock:
+                for _vn_id in ("语音朗读", "能力_语音朗读"):
+                    _vn = kg.get_node(_vn_id)
+                    if _vn is not None:
+                        _vn.activation = min(5.0, float(
+                            _vn.activation or 0.0) + 3.0)
+                        _vn.touch()
+                        engine.mark_active([_vn.id])
+            # 念什么：显式对象优先，否则回指上一条**真实**用户消息
+            # （排除她自己的主动话与系统占位）——"读吧"由此有确定对象。
+            _say_txt = str((_spi.get("parameters") or {}).get("text")
+                            or "").strip()
+            if not _say_txt:
+                # 同句带对象（"念给我听：<文本>"/「…」）：剥命令前缀，
+                # 取引体内容——零 LLM 抽取，纯分隔符判定。
+                _utt = str(_spi.get("utterance") or text or "")
+                for _sep in ("：", ":", "「", "\u201c"):
+                    if _sep in _utt:
+                        _cut = _utt.split(_sep, 1)[1].strip(
+                            "」\u201d\u201c\" 　").strip()
+                        if len(_cut) >= 4:
+                            _say_txt = _cut[:300]
+                            break
+            if not _say_txt:
+                # 上一条**真实**用户消息做回指对象；排除本轮自身（回合
+                # 开头已把这句写进 chat_log，23:32 实锤会把"念给我听"
+                # 四个字当诗歌念出来）与她自己的主动条目。
+                _prev_u = [e for e in (get_chat_log().recent(n=10) or [])
+                           if not e.get("proactive")
+                           and not str(e.get("user_input") or "").startswith(
+                               ("(主动)", "(FAS"))
+                           and str(e.get("user_input") or "").strip()
+                           and str(e.get("user_input")).strip() != str(text).strip()]
+                if _prev_u:
+                    _say_txt = str(_prev_u[-1].get("user_input"))[:300]
+            if not _say_txt:
+                _speak_result = {"success": False, "action": "语音朗读",
+                                 "reason": "没找到要朗读的内容——最近没有可念的文字"}
+                logger.info("[Speak] 回指失败：无可朗读文本")
+            elif voice_pipeline is None or not config.get(
+                    "voice_enabled", False):
+                _speak_result = {"success": False, "action": "语音朗读",
+                                 "reason": "语音通道当前不可用（未装配或开关关闭）",
+                                 "describe": _say_txt[:40]}
+                logger.info("[Speak] 语音不可用，如实告知（不假装念了）")
+            else:
+                _rc2 = voice_pipeline.speak_async(_say_txt)
+                _speak_result = {
+                    "success": _rc2 == "ok", "action": "语音朗读",
+                    "describe": _say_txt[:40],
+                    "reason": ("" if _rc2 == "ok" else
+                               {"disabled": "语音开关未开",
+                                "busy": "正在出声，请稍等"}.get(_rc2, _rc2))}
+                logger.info(f"[Speak] 朗读提交 rc={_rc2} len={len(_say_txt)}")
+    except Exception as _spe:                    # noqa: BLE001
+        logger.warning(f"[Speak] 朗读动作异常: {_spe}")
+    return _speak_result
 @app.route("/api/nlp", methods=["POST"])
 def process_nlp():
     # 异常结算要求绑定恒存在：400 等早期异常发生在下方赋值之前（2026-10-23
@@ -5591,216 +5965,13 @@ def process_nlp():
         # 2a-pre. 网络搜索动作：触发判定 + 执行（万物皆图）
         #   触发：显式搜索意图（Action Intent），或提问型输入引入≥2个图外概念
         # -------------------------------------------------
-        _web_results = []
-        _web_query = ""
-        try:
-            import re as _re
-            # 显式命令路径：Action Intent（fast pattern/语义召回统一在 resolver）
-            _si = _action_intents.get("SEARCH")
-            _search_by_explicit = _si is not None
-            # 自主信息需求路径（非用户命令）：图外概念/技术名词 → 搜索辅助。
-            # §十七 误触发修复：显式"搜索"词被命令性门拦下时（"我不知道该不该
-            # 搜索这个东西"），本轮不得再经启发式路径补触发搜索。
-            _heuristic_ok = ("SEARCH" not in (_action_info.get("rejected") or {})
-                             and not _action_info.get("refused", {}).get("SEARCH"))
-            # §十七命令门的缺口补全（2026-10-23 实锤）："你最近没上网转转吗"
-            # 被语义层当成 SEARCH 命令（"上网转转"≈种子句"上网看看"）——
-            # 但"你…没/有没有…吗"是对习惯的疑问，不是搜索请求。执行汇聚点
-            # 统一拦：习惯问句形态出现时，显式/启发式两条路本轮都不许搜。
-            _habit_q = bool(_re.search(
-                r"^(你|您|你们)[^吗呢]{0,12}?(没|有没有|不怎么|很少)[^吗呢]{0,12}(吗|呢|？|\?)",
-                text or "")) or bool(_re.search(
-                r"(最近|这段时间|这阵子)[^吗呢]{0,10}?(没|有没有)[^吗呢]{0,10}(吗|呢)",
-                text or ""))
-            # 原则化升级（2026-10-24 实锤"你怎么不自己转转"倒装漏网）：
-            # **以"你"为主语的问句是在问她自己的事**（习惯/行为/感受/身份），
-            # 答案在她的认知与对话里，不在网上——除非句中带显式搜索动词。
-            # 取代逐句式正则打地鼠：问句 + 第二人称锚 + 无搜索动词 ⇒ 不搜。
-            _SEARCH_VERB_RE = _re.compile(
-                r"搜|搜索|查一?查|查查|百度|谷歌|google|bing|帮我查|上网查")
-            _sp_q = (parsed.get("dialogue_act") == "question"
-                     and not _SEARCH_VERB_RE.search(text or "")
-                     and bool(_re.search(
-                         r"^(你|您|你们)|你怎么|你为什么|你为啥|你是不是"
-                         r"|你有没有|你会不会|你平时", text or "")))
-            if _habit_q or _sp_q:
-                _search_by_explicit = False
-                _heuristic_ok = False
-                if _sp_q and not _habit_q:
-                    logger.info(
-                        "[WebSearch] 第二人称问句（问她自己）≠搜索命令"
-                        "（§十七命令门原则化），本轮不搜")
-                else:
-                    logger.info(
-                        "[WebSearch] 习惯问句≠搜索命令（§十七命令门补全），本轮不搜")
-            # A/B 修复（2026-10-23"你最近没上网转转吗"→整句剥字当查询、
-            # 召回《逃避可耻》污染回答的事故）：启发式只认**实体性图外概念**
-            # （非日常词、长度≥2），查询词=概念本身，绝不再拿整句；
-            # 回忆/追问型句子（"记得/那次/我说过"）的答案在图里，不在网上。
-            _DAILY = ("你", "我", "他", "她", "它", "我们", "你们", "他们",
-                      "最近", "现在", "刚才", "之前", "今天", "昨天", "明天",
-                      "什么", "怎么", "为什么", "哪个", "哪些", "这个", "那个",
-                      "这些", "那些", "东西", "地方", "时候", "感觉", "觉得",
-                      "知道", "记得", "告诉", "上网", "网上", "转转", "看看",
-                      "玩玩", "一般般", "还行", "可以", "好玩", "有趣", "问题",
-                      "事情", "消息", "信息", "话", "说", "呀", "啊", "呢", "吗",
-                      "乐子", "快乐", "开心", "无聊", "闲")
-            _memory_recall = bool(_re.search(
-                r"(记得|那次|上次|我说过|提过|来着|之前说)", text or ""))
-
-            def _substantive(_pid):
-                _s = str(_pid or "")
-                return (_s not in ("用户", "Fascinator") and len(_s) >= 2
-                        and not any(w in _s for w in _DAILY))
-
-            _subs = []
-            for _pn in (parsed.get("nodes") or []):
-                _pid = _pn if isinstance(_pn, str) else _pn.get("id", "")
-                if _pid and _pid not in kg.nodes and _pid not in _subs \
-                        and _substantive(_pid):
-                    _subs.append(_pid)
-            _new_concepts = len(_subs)
-            if _memory_recall or _habit_q or _sp_q:
-                _new_concepts = 0   # 回忆题/习惯题/问她自己的题：答案在图里和对话里，不在网上
-            # C 修复：情绪/陈述中含图外"技术名词"（字母数字型概念，如 C2/5G）也触发
-            # 情绪表达常带事实内容（"害怕离合器"），社交路径无知识注入，
-            # 没有外部信息就只剩模型裸猜
-            _tech_unknown = False
-            if (_heuristic_ok and parsed.get("dialogue_act")
-                    in ("emotion_expression", "information_statement", "opinion")
-                    and not _memory_recall):
-                for _pn in (parsed.get("nodes") or []):
-                    _pid = _pn if isinstance(_pn, str) else _pn.get("id", "")
-                    if (_pid and _pid not in ("用户", "Fascinator")
-                            and _pid not in kg.nodes
-                            and _re.search(r"[A-Za-z0-9]", _pid)):
-                        _tech_unknown = True
-                        break
-            if _search_by_explicit or _new_concepts >= 1 or _tech_unknown:
-                if _search_by_explicit:
-                    # 参数绑定已在 resolver 完成（查询清洗/指示词归一）
-                    _web_query = str(_si["parameters"].get("query") or "")[:30]
-                    # P4.4 搜索词品质接线（2026-11-01 实锤：查"流浪行星怎么
-                    # 被发现"，resolver 只剥标点，"你去X…到了告诉我"整句当
-                    # 查询 → bing 按"你"分词 → 返回《你》汉语字典/主题曲。
-                    # extract_search_query 剥对话噪声、保留目标+实质限定。
-                    # 提取失败/过短时回落 resolver 原查询（零行为回退）。
-                    try:
-                        import comm_state as _csq
-                        _pn_ids = [
-                            (_pn if isinstance(_pn, str) else _pn.get("id", ""))
-                            for _pn in (parsed.get("nodes") or [])]
-                        _eq, _edisp = _csq.extract_search_query(
-                            text, _pn_ids, "")
-                        if len(_eq.strip()) >= 2:
-                            _web_query = _eq[:40]
-                    except Exception as _eqe:
-                        logger.debug(f"[WebSearch] 查询清洗回落: {_eqe}")
-                    if not _web_query.strip() and _subs:
-                        _web_query = " ".join(_subs[:2])[:30]
-                else:
-                    # B：查询=未知概念本身（至多两个），不再是整句剥字
-                    _web_query = " ".join(_subs[:2])[:30]
-                if len(_web_query.strip()) >= 2:
-                    from actions.web_search import do_web_search
-                    _web_results = do_web_search(_web_query, top_n=5)
-                    with kg._lock:
-                        _ws_node = kg.get_node("网络搜索")
-                        if _ws_node:
-                            _ws_node.activation = min(5.0, _ws_node.activation + 3.0)
-                            _ws_node.touch()
-                            engine.mark_active([_ws_node.id])
-                    logger.info(
-                        f"[WebSearch] 触发({'意图词' if _search_by_explicit else '图外概念'}) "
-                        f"query='{_web_query}' 命中 {len(_web_results)} 条")
-                else:
-                    logger.info("[WebSearch] 启发式无实体性未知概念，本轮不搜（闲聊/回忆不触发）")
-        except Exception as _we:
-            logger.warning(f"[WebSearch] 动作失败: {_we}")
+        _web_query, _web_results = _run_web_action(
+            text, parsed, _action_intents, _action_info)
 
         # -------------------------------------------------
         # 2a-pre.4. 文件操作动作：触发 → LLM 抽参 → 执行（万物皆图）
         # -------------------------------------------------
-        _file_result = None
-        try:
-            # 文件类三个概念走 Action Intent（原触发正则已降级为概念 fast pattern；
-            # 读取/删除过去正则能命中但执行器一律拒绝、且口语变体根本不触发——
-            # 现在能理解、如实告知缺口）
-            _fi = (_action_intents.get("FILE_CREATE")
-                   or _action_intents.get("FILE_READ")
-                   or _action_intents.get("FILE_DELETE"))
-            if _fi is not None:
-                with kg._lock:
-                    _fa_node = kg.get_node("文件操作")
-                    if _fa_node:
-                        _fa_node.activation = min(5.0, _fa_node.activation + 3.0)
-                        _fa_node.touch()
-                        engine.mark_active([_fa_node.id])
-                if _fi["action"] == "FILE_DELETE":
-                    _file_result = {
-                        "ok": False,
-                        "error": "暂不支持删除文件（当前文件能力支持创建/写入/读取），"
-                                 "已理解你的请求",
-                        "recognized": _fi["action"]}
-                    logger.info(f"[FileAction] {describe_intent(_fi)} → 能力缺口如实拒绝")
-                else:
-                    # 动作识别与参数抽取解耦：文件名/内容/目录由 LLM 在**执行前**抽取
-                    _spec = nlp.ask("file_action_extract", text)
-                    try:
-                        if _spec.startswith("```"):
-                            _spec = "\n".join(_spec.split("\n")[1:-1])
-                        _spec = _json.loads(_spec.strip())
-                    except Exception:
-                        _spec = {}
-                    if _spec.get("action"):
-                        from actions.file_action import execute_file_action
-                        _file_result = execute_file_action(
-                            _spec["action"], _spec.get("name", ""),
-                            _spec.get("content", ""), _spec.get("dir", "桌面"))
-                        logger.info(f"[FileAction] 执行结果: {_file_result}")
-                # 阅读闭环（config.reader 默认关=整块跳过）：成功读取的
-                # 文本文件建立分段台账（目标/覆盖/证据绑定），不自动连读。
-                if (_file_result or {}).get("ok") and \
-                        _file_result.get("action") == "read_file" and \
-                        (config.get("reader") or {}).get("enabled"):
-                    try:
-                        import reading as _rd
-                        _rc = config.get("reader") or {}
-                        _lp = _rc.get("ledger_path",
-                                      "data/reading_ledger.json")
-                        _sid = "file:" + os.path.basename(
-                            str(_file_result.get("path") or ""))
-                        _src = _rd.ReadingLedger(
-                            {"source_id": _sid, "total_units": 0,
-                             "units": []},
-                            "__scratch__").begin_source_text(
-                            _file_result.get("content") or "", _sid,
-                            uri=str(_file_result.get("path")),
-                            unit_chars=int(_rc.get("unit_chars", 900)),
-                            max_units=int(_rc.get("max_units", 200)))
-                        _rd.open_ledger(_lp, _src)
-                        _lp_probe = _rd.open_ledger(_lp)
-                        # P4 断点修复（2026-10-12）：register_gap 生产零调用
-                        # → 开书后在 hub/张力账本注册"阅读"域缺口（CuriosityDrive
-                        # 消费方本就存在，缺的只是开启方）。书名=文件名词干。
-                        try:
-                            _book = os.path.splitext(os.path.basename(
-                                str(_file_result.get("path") or _sid)))[0]
-                            _gap_id = _lp_probe.register_gap(
-                                kg, engine, _book, _rc)
-                            logger.info(f"[Reader] 阅读缺口注册: {_book} → {_gap_id}")
-                        except Exception as _gae:      # noqa: BLE001
-                            logger.debug(f"[Reader] 缺口注册失败: {_gae}")
-                        _file_result["reader"] = {
-                            "source_id": _sid,
-                            "units": _src["total_units"],
-                            "report": _lp_probe.progress_report()}
-                        logger.info(f"[Reader] 台账建立 {_sid} "
-                                    f"{_src['total_units']} 单元")
-                    except Exception as _re2:
-                        logger.warning(f"[Reader] 台账失败: {_re2}")
-        except Exception as _fe:
-            logger.warning(f"[FileAction] 动作失败: {_fe}")
+        _file_result = _run_file_action(text, _action_intents)
 
         # -------------------------------------------------
         # 2a-pre.4c. QQ 动作意图（2026-11-10）：概念点亮 → 统一出口执行 → 留痕入图
@@ -5810,34 +5981,7 @@ def process_nlp():
         # 留痕节点进 topk 召回 = 结果进入回答生成的认知上下文（Evidence 写回
         # 遵循既有约定：执行面事件留 procedural 痕，不自动升长期记忆）。
         # -------------------------------------------------
-        _qq_result = None
-        try:
-            from actions.qq_actions import (CONCEPT_TO_ACTION as _QQ_C2A,
-                                            QQ_ACTIONS as _QQ_ACTS)
-            _q_pick = None
-            for _qc, _qa in _QQ_C2A.items():
-                _it = _action_intents.get(_qc)
-                if _it is not None:
-                    _q_pick = (_qa, _it)
-                    break
-            if _q_pick is not None:
-                _q_action, _q_intent = _q_pick
-                # 点亮能力节点（闸门关也点亮——"请求过"本身就是认知事件，
-                # 她需要能对"我知道但没执行"给出诚实回答）
-                with kg._lock:
-                    _qn = kg.get_node(f"能力_{_QQ_ACTS[_q_action]['name']}")
-                    if _qn:
-                        _qn.activation = min(5.0, _qn.activation + 3.0)
-                        _qn.touch()
-                        engine.mark_active([_qn.id])
-                _q_params = dict(_q_intent.get("parameters") or {})
-                _qq_result = qq_channel.send_action(_q_action, _q_params)
-                from actions.qq_actions import record_qq_action_trace as _qq_trace
-                _qq_trace(kg, _qq_result)
-                logger.info(f"[QQAction] {_q_action} → {_qq_result.get('status')} "
-                            f"{_qq_result.get('reason') or _qq_result.get('error') or ''}")
-        except Exception as _qqe:
-            logger.warning(f"[QQAction] 动作失败: {_qqe}")
+        _qq_result = _run_qq_action(_action_intents)
 
         # -------------------------------------------------
         # 2a-pre.4b. 阅读回合（config.reader 默认关）：进度询问 /
@@ -5911,66 +6055,7 @@ def process_nlp():
         # 2a-pre.44. 语音朗读动作（2026-10-21）：触发 → 回指上一条用户消息
         #   → voice_pipeline 出声。执行事实回注，回答不得凭空承诺。
         # -------------------------------------------------
-        _speak_result = None
-        try:
-            _spi = _action_intents.get("SPEAK_TEXT")
-            if _spi is not None:
-                with kg._lock:
-                    for _vn_id in ("语音朗读", "能力_语音朗读"):
-                        _vn = kg.get_node(_vn_id)
-                        if _vn is not None:
-                            _vn.activation = min(5.0, float(
-                                _vn.activation or 0.0) + 3.0)
-                            _vn.touch()
-                            engine.mark_active([_vn.id])
-                # 念什么：显式对象优先，否则回指上一条**真实**用户消息
-                # （排除她自己的主动话与系统占位）——"读吧"由此有确定对象。
-                _say_txt = str((_spi.get("parameters") or {}).get("text")
-                                or "").strip()
-                if not _say_txt:
-                    # 同句带对象（"念给我听：<文本>"/「…」）：剥命令前缀，
-                    # 取引体内容——零 LLM 抽取，纯分隔符判定。
-                    _utt = str(_spi.get("utterance") or text or "")
-                    for _sep in ("：", ":", "「", "\u201c"):
-                        if _sep in _utt:
-                            _cut = _utt.split(_sep, 1)[1].strip(
-                                "」\u201d\u201c\" 　").strip()
-                            if len(_cut) >= 4:
-                                _say_txt = _cut[:300]
-                                break
-                if not _say_txt:
-                    # 上一条**真实**用户消息做回指对象；排除本轮自身（回合
-                    # 开头已把这句写进 chat_log，23:32 实锤会把"念给我听"
-                    # 四个字当诗歌念出来）与她自己的主动条目。
-                    _prev_u = [e for e in (get_chat_log().recent(n=10) or [])
-                               if not e.get("proactive")
-                               and not str(e.get("user_input") or "").startswith(
-                                   ("(主动)", "(FAS"))
-                               and str(e.get("user_input") or "").strip()
-                               and str(e.get("user_input")).strip() != str(text).strip()]
-                    if _prev_u:
-                        _say_txt = str(_prev_u[-1].get("user_input"))[:300]
-                if not _say_txt:
-                    _speak_result = {"success": False, "action": "语音朗读",
-                                     "reason": "没找到要朗读的内容——最近没有可念的文字"}
-                    logger.info("[Speak] 回指失败：无可朗读文本")
-                elif voice_pipeline is None or not config.get(
-                        "voice_enabled", False):
-                    _speak_result = {"success": False, "action": "语音朗读",
-                                     "reason": "语音通道当前不可用（未装配或开关关闭）",
-                                     "describe": _say_txt[:40]}
-                    logger.info("[Speak] 语音不可用，如实告知（不假装念了）")
-                else:
-                    _rc2 = voice_pipeline.speak_async(_say_txt)
-                    _speak_result = {
-                        "success": _rc2 == "ok", "action": "语音朗读",
-                        "describe": _say_txt[:40],
-                        "reason": ("" if _rc2 == "ok" else
-                                   {"disabled": "语音开关未开",
-                                    "busy": "正在出声，请稍等"}.get(_rc2, _rc2))}
-                    logger.info(f"[Speak] 朗读提交 rc={_rc2} len={len(_say_txt)}")
-        except Exception as _spe:                    # noqa: BLE001
-            logger.warning(f"[Speak] 朗读动作异常: {_spe}")
+        _speak_result = _run_speak_action(text, _action_intents)
 
         # -------------------------------------------------
         # 2a-pre.45. 屏幕感知动作：触发 → 截屏OCR → 注入图谱
@@ -6684,22 +6769,10 @@ def process_nlp():
                 "outcome": _intent_outcome,
             } if _user_intent_specs else None)
             _turn_action_queue_len = max(0, len(_user_intent_specs) - 1)
-            # 认知状态切片（render_cognitive_state，主动表达与被动回复
-            # 共用）：把"心里正在想的事"的文字内容交给语言层，被问在想
-            # 什么时不再空转。said_recent 不传——回合里复述自己说过的话
-            # 是自然的，"别说第二遍"只属于主动表达通道。
-            try:
-                from continuous_cognition import render_cognitive_state
-                # life_events：真实行动记录（谁做的）。被动回合同样必须
-                # 带主体——"谁玩了尖塔2"答错就错在这里缺事实（2026-10-16
-                # 取证）。对话原文被动侧已有【近期对话】段，不重复注入。
-                _cog_state_slice = render_cognitive_state(
-                    kg, ci=None, istate=internal_state,
-                    said_recent=None, budget=1600,
-                    life_events=cc._life_events(),
-                    include_body=not bool(config.get("grounded_voice", False)))
-            except Exception:                        # noqa: BLE001
-                _cog_state_slice = ""
+            # 认知状态切片：接口化边界 assemble_cognitive_state_slice()
+            # （原内联 render_cognitive_state 调用，行为等价）。抽成只依赖
+            # 全局单例的函数，供后续 process_nlp 进一步拆分时直接复用。
+            _cog_state_slice = assemble_cognitive_state_slice()
             _commit_lines = []
             try:
                 import comm_state as _cs

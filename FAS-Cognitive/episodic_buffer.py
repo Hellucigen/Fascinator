@@ -191,6 +191,48 @@ class EpisodicBuffer:
         with self._lock:
             experience.access_count += 1
 
+    def note_replay(self, node_ids, *, min_overlap=1, return_ready=False):
+        """重播记牢（2026-12-16 第一组第5项·完整闭环）：认知焦点重新点亮
+        一批节点时，给"其中至少 min_overlap 个节点被同时点亮"的经历 +1
+        访问计数——对应脑的离线重播巩固。
+
+        与 A4 观测（app.py FAISS 命中）同构，但面向"认知焦点重放"路径。
+
+        min_overlap>1 是关键：单看"用户""白天"这类高频枢纽会让几乎全部
+        经历每轮都 +1、瞬间刷满阈值；要求多节点同时重叠才认作"整幕被
+        重放"，才是情景记忆的巩固语义。
+
+        本方法只计数/判定达标，绝不写图或 promote；写图与晋升由调用方
+        通过注入回调（app 侧 _consolidate_fn）完成，保持认知核零 app 依赖。
+
+        Args:
+            node_ids: 本轮认知焦点/前沿的节点 id 集合。
+            min_overlap: 一条经历至少多少个节点命中才算被重播（默认 1，
+                兼容既有单节点观测调用；CC 重播路径传 2）。
+            return_ready: True 时返回"本次被计数且已达晋升条件"的经历
+                列表；False（默认）时返回本次计数的经历条数（兼容旧契约）。
+        """
+        ids = {str(x) for x in (node_ids or ()) if x}
+        if not ids:
+            return [] if return_ready else 0
+        n = 0
+        ready = []
+        seen = set()
+        with self._lock:
+            for e in self._experiences:
+                if id(e) in seen or e.promoted:
+                    continue
+                overlap = sum(
+                    1 for nd in e.nodes
+                    if isinstance(nd, dict) and str(nd.get("id")) in ids)
+                if overlap >= min_overlap:
+                    seen.add(id(e))
+                    e.access_count += 1
+                    n += 1
+                    if self.check_promotion(e):
+                        ready.append(e)
+        return ready if return_ready else n
+
     # ── 检索接口 ──────────────────────────────────────────
 
     def retrieve_recent(self, n: int = 10) -> list:
